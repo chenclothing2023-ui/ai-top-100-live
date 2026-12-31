@@ -51,6 +51,7 @@ h1{font-size:24px;line-height:1.2;margin:0;font-weight:750;text-wrap:balance}
 .diem b{color:var(--chu);font-size:18px;font-variant-numeric:tabular-nums}
 .bac{display:inline-block;min-width:26px;text-align:center;border-radius:7px;padding:0 7px;font-weight:750;font-size:15px;line-height:24px;background:var(--mat2);color:var(--chu)}
 .bac.S,.bac.A{background:var(--viet);color:#1A1400}
+.bac.len{color:var(--len)}.bac.xuong{color:var(--xuong)}
 .ly{grid-column:2/-1;font-size:15px}
 .trong{background:var(--mat);border-radius:16px;padding:20px;color:var(--chu2)}
 .trong b{color:var(--chu);display:block;margin-bottom:4px}
@@ -113,10 +114,10 @@ footer{color:var(--chu2);font-size:14px;margin-top:32px;max-width:80ch}
 <script>
 "use strict";
 const $=i=>document.getElementById(i), NOI=new URL("./",location.href);
-const BANG=[["live","TOP 100 LIVE"],["must","TOP 10 Must Watch"],["interviews","AI Interviews"],["howto","AI Tips & Tutorials"],["research","AI Research"],["agents","AI Agents"],["coding","AI Coding"],["agi","AGI & ASI"],["risers","Top Risers"],["fallers","Top Fallers"],["new","New Entries"],["breaking","Breaking AI"],["valuable","Most Valuable"]];
+const BANG=[["live","TOP 100 LIVE"],["elo","Đấu trường Elo"],["must","TOP 10 Must Watch"],["interviews","AI Interviews"],["howto","AI Tips & Tutorials"],["research","AI Research"],["agents","AI Agents"],["coding","AI Coding"],["agi","AGI & ASI"],["risers","Top Risers"],["fallers","Top Fallers"],["new","New Entries"],["breaking","Breaking AI"],["valuable","Most Valuable"]];
 const MOC=[["1h","1 giờ"],["24h","24 giờ"],["7d","7 ngày"],["30d","30 ngày"]];
 const NGU={en:"Tiếng Anh",vi:"Tiếng Việt"};
-let D=null,TT=null,bang="live",moc="1h",mo=null,loc={cty:"",ng:"",cd:"",ngu:"",dai:"",diem:""};
+let D=null,DT=null,TT=null,bang="live",moc="1h",mo=null,loc={cty:"",ng:"",cd:"",ngu:"",dai:"",diem:""};
 function e(t,p,...c){const x=document.createElement(t);for(const k in p||{}){if(k==="class")x.className=p[k];else if(k.startsWith("on"))x[k]=p[k];else if(p[k]!=null&&p[k]!==false)x.setAttribute(k,p[k]===true?"":p[k])}for(const y of c.flat())if(y!=null&&y!==false)x.append(y);return x}
 const so=(n,k=1)=>Number(n).toLocaleString("vi-VN",{minimumFractionDigits:k,maximumFractionDigits:k}).replace(/^-(?=[0,]+$)/,"");
 const gio=(s,o)=>new Date(s).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh",...o}).replaceAll("-","/");
@@ -159,11 +160,12 @@ function dauTrang(){
  if(cu>=2){b.hidden=false;b.textContent="Bảng này đã "+Math.floor(cu)+" giờ chưa cập nhật được. Đang hiện bảng hợp lệ gần nhất."+(TT&&!TT.ok&&TT.why?" Lý do: "+TT.why:"")}
  else if(TT&&!TT.ok){b.hidden=false;b.textContent="Lượt cập nhật lúc "+luc(TT.tried)+" không xong nên vẫn giữ bảng trước. Lý do: "+TT.why}}
 function ve(){
- dauTrang();hoc();const co=k=>k==="live"?D.videos.length:(D.boards[k]||[]).length;
- $("bang").replaceChildren(...BANG.map(([k,t])=>e("button",{class:"chip","aria-pressed":String(k===bang),onclick:()=>{bang=k;ve()}},t,e("span",null,co(k)))));
+ dauTrang();hoc();const co=k=>k==="live"?D.videos.length:k==="elo"?DT&&DT.videos.length||null:(D.boards[k]||[]).length;
+ $("bang").replaceChildren(...BANG.map(([k,t])=>e("button",{class:"chip","aria-pressed":String(k===bang),onclick:()=>{const doi=(k==="elo")!==(bang==="elo");bang=k;doi&&mo?tat():ve()}},t,co(k)==null?null:e("span",null,co(k)))));
  const dem=Object.values(loc).filter(Boolean).length;$("loc").replaceChildren(e("button",{class:"nut",id:"mo-loc","aria-expanded":String($("loc").classList.contains("mo")),onclick:()=>{$("loc").classList.toggle("mo");ve()}},dem?"Bộ lọc ("+dem+" đang dùng)":"Bộ lọc"),chon("cty","Mọi công ty",gop("companies").map(([x,n])=>[x,x+" ("+n+")"])),chon("ng","Mọi nhân vật",gop("people").map(([x,n])=>[x,x+" ("+n+")"])),chon("cd","Mọi chủ đề",gop("topics").map(([x,n])=>[x,(D.names.topics[x]||x)+" ("+n+")"])),
   chon("ngu","Mọi ngôn ngữ",[...new Set(D.videos.map(v=>v.lang).filter(Boolean))].map(x=>[x,NGU[x]||x])),chon("dai","Mọi thời lượng",[["a","Dưới 10 phút"],["b","10 đến 30 phút"],["c","30 đến 60 phút"],["d","Trên 60 phút"]]),chon("diem","Mọi mức điểm",[["90","Từ 90 (hạng S)"],["80","Từ 80 (hạng A)"],["70","Từ 70 (hạng B)"],["60","Từ 60 (hạng C)"]]),
   e("div",{class:"khoang",role:"group","aria-label":"Biến động trong"},MOC.map(([k,t])=>e("button",{"aria-pressed":String(k===moc),onclick:()=>{moc=k;ve()}},t))));
+ if(bang==="elo"){veDau();return}
  const by=new Map(D.videos.map(v=>[v.id,v])),ds=(bang==="live"?D.videos:(D.boards[bang]||[]).map(i=>by.get(i)).filter(Boolean)),r=ds.filter(hop),o=$("ds");o.replaceChildren();
  if(r.length)o.append(e("ol",{class:"ds"},r.map(the)));
  else if(!D.videos.length)o.append(e("div",{class:"trong"},e("b",null,"Bảng đang được dựng"),"Chưa video nào đủ độ tin cậy. AI chấm thêm mỗi giờ, bạn quay lại sau nhé."));
@@ -173,22 +175,74 @@ function ve(){
   if(D.out.length)o.append(e("h2",null,"Vừa rời bảng"),e("ul",{class:"ds"},D.out.map(v=>e("li",{class:"trong"},e("b",null,v.title),"OUT, trước đó hạng "+v.was+": "+v.why))));
   const w=D.wait.filter(hop);if(w.length)o.append(e("h2",null,"Đang chấm thêm cho chắc ("+w.length+")"),e("ul",{class:"ds"},w.map(the)));
   const g=D.guess;if(g.length)o.append(e("h2",null,"Chưa xem, mới đoán theo tiêu đề ("+g.length+")"),e("ul",{class:"ds"},g.map(the)))}}
-function bieuDo(h,H){
+/* elo: vẽ Elo (số lớn ở trên), không thì vẽ hạng (hạng 1 ở trên) */
+function bieuDo(h,elo){
  if(h.length<2)return e("p",{class:"phu"},"Mới có một lần cập nhật, chưa đủ để vẽ biểu đồ.");
- const W=480,C=190,L=34,P=14,T=14,B=26,t=h.map(x=>+new Date(x[0])),r=h.map(x=>x[1]),max=Math.max(5,...r),N="http://www.w3.org/2000/svg";
+ const W=480,C=190,L=elo?46:34,P=14,T=14,B=26,t=h.map(x=>+new Date(x[0])),r=h.map(x=>x[1]),max=elo?Math.floor(Math.min(...r)/20)*20:Math.max(5,...r),min=elo?Math.max(Math.ceil(Math.max(...r)/20)*20,max+40):1,N="http://www.w3.org/2000/svg";
  const s=(n,p,c)=>{const x=document.createElementNS(N,n);for(const k in p)x.setAttribute(k,p[k]);if(c!=null)x.textContent=c;return x};
- const X=v=>L+(v-t[0])/(t[t.length-1]-t[0])*(W-L-P),Y=v=>T+(v-1)/(max-1)*(C-T-B),g=s("svg",{viewBox:`0 0 ${W} ${C}`,role:"img","aria-label":"Thứ hạng theo thời gian, hạng 1 ở trên cùng. Hiện tại hạng "+(r[r.length-1])});
- const moc=[1,Math.round((max+1)/2),max];for(const m of moc)g.append(s("line",{x1:L,x2:W-P,y1:Y(m),y2:Y(m),stroke:"#2E3542"}),s("text",{x:L-8,y:Y(m)+5,"text-anchor":"end",fill:"#A9B2C2","font-size":14},m));
+ const X=v=>L+(v-t[0])/(t[t.length-1]-t[0])*(W-L-P),Y=v=>T+(v-min)/(max-min)*(C-T-B),g=s("svg",{viewBox:`0 0 ${W} ${C}`,role:"img","aria-label":(elo?"Elo theo thời gian. Hiện tại ":"Thứ hạng theo thời gian, hạng 1 ở trên cùng. Hiện tại hạng ")+Math.round(r[r.length-1])});
+ const moc=[min,Math.round((max+min)/2),max];for(const m of moc)g.append(s("line",{x1:L,x2:W-P,y1:Y(m),y2:Y(m),stroke:"#2E3542"}),s("text",{x:L-8,y:Y(m)+5,"text-anchor":"end",fill:"#A9B2C2","font-size":14},m));
  const d2=t[t.length-1]-t[0]>2*864e5,ch=v=>gio(v,d2?{day:"2-digit",month:"2-digit"}:{hour:"2-digit",minute:"2-digit"});
  g.append(s("text",{x:L,y:C-6,fill:"#A9B2C2","font-size":14},ch(t[0])),s("text",{x:W-P,y:C-6,"text-anchor":"end",fill:"#A9B2C2","font-size":14},ch(t[t.length-1])));
- const kc=t.slice(1).map((v,i)=>v-t[i]).sort((a,b)=>a-b)[Math.floor((t.length-1)/2)];let p="";t.forEach((v,i)=>{p+=(i&&v-t[i-1]<=Math.max(30*36e5,4*kc)?"L":"M")+X(v).toFixed(1)+" "+Y(r[i]).toFixed(1)});
+ const kc=t.slice(1).map((v,i)=>v-t[i]).sort((a,b)=>a-b)[Math.floor((t.length-1)/2)];let p="";t.forEach((v,i)=>{p+=(i&&(elo||v-t[i-1]<=Math.max(30*36e5,4*kc))?"L":"M")+X(v).toFixed(1)+" "+Y(r[i]).toFixed(1)});
  g.append(s("path",{d:p,fill:"none",stroke:"#FFCB47","stroke-width":2,"stroke-linejoin":"round","stroke-linecap":"round"}));
  const k=t.length-1;g.append(s("circle",{cx:X(t[k]),cy:Y(r[k]),r:5,fill:"#FFCB47",stroke:"#171B22","stroke-width":2}));
  const doc=s("line",{y1:T,y2:C-B,stroke:"#A9B2C2",visibility:"hidden"}),cham=s("circle",{r:5,fill:"#FFCB47",stroke:"#171B22","stroke-width":2,visibility:"hidden"}),chi=e("div",{class:"chi",hidden:true}),hop=e("div",{class:"bieu"},g,chi);g.append(doc,cham);
  const den=x=>{const b=g.getBoundingClientRect(),q=(x-b.left)/b.width*W;let i=0;t.forEach((v,j)=>{if(Math.abs(X(v)-q)<Math.abs(X(t[i])-q))i=j});for(const[a,o]of[[doc,{x1:X(t[i]),x2:X(t[i])}],[cham,{cx:X(t[i]),cy:Y(r[i])}]]){for(const z in o)a.setAttribute(z,o[z]);a.setAttribute("visibility","visible")}
-  chi.hidden=false;chi.style.top=Y(r[i])<C/2?"auto":0;chi.style.bottom=Y(r[i])<C/2?"18%":"auto";chi.textContent="Hạng "+r[i]+", "+so(h[i][2])+" điểm, "+luc(t[i]);const w=chi.offsetWidth;chi.style.left=Math.max(0,Math.min(b.width-w,X(t[i])/W*b.width-w/2))+"px"};
+  chi.hidden=false;chi.style.top=Y(r[i])<C/2?"auto":0;chi.style.bottom=Y(r[i])<C/2?"18%":"auto";chi.textContent=(elo?"Elo "+so(r[i],0):"Hạng "+r[i]+", "+so(h[i][2])+" điểm")+", "+luc(t[i]);const w=chi.offsetWidth;chi.style.left=Math.max(0,Math.min(b.width-w,X(t[i])/W*b.width-w/2))+"px"};
  const thoi=()=>{chi.hidden=true;doc.setAttribute("visibility","hidden");cham.setAttribute("visibility","hidden")};g.addEventListener("pointermove",x=>den(x.clientX));g.addEventListener("pointerdown",x=>den(x.clientX));g.addEventListener("pointerleave",thoi);
- return e("div",null,hop,e("details",null,e("summary",null,"Xem dạng bảng số"),e("div",{class:"bang"},e("table",null,e("tr",null,e("th",null,"Lúc"),e("th",null,"Hạng"),e("th",null,"Điểm")),[...h].reverse().map(x=>e("tr",null,e("td",null,luc(x[0])),e("td",null,x[1]),e("td",null,so(x[2]))))))))}
+ return e("div",null,hop,e("details",null,e("summary",null,"Xem dạng bảng số"),e("div",{class:"bang"},e("table",null,e("tr",null,(elo?["Lúc","Elo"]:["Lúc","Hạng","Điểm"]).map(x=>e("th",null,x))),[...h].reverse().map(x=>e("tr",null,e("td",null,luc(x[0])),e("td",null,elo?so(x[1],0):x[1]),elo?null:e("td",null,so(x[2]))))))))}
+/* ---- Đấu trường: xếp hạng bằng các trận từng cặp */
+const thuong=t=>t.charAt(0).toLowerCase()+t.slice(1),dau=n=>Math.round(n)>0?"+"+Math.round(n):Math.round(n)<0?"−"+-Math.round(n):"±0",mauElo=n=>e("span",{class:"bac "+(Math.round(n)>0?"len":Math.round(n)<0?"xuong":""),"aria-label":"Elo đổi "+dau(n)},dau(n));
+const soYT=n=>n?[n.views!=null?gon(n.views)+" lượt xem":"",n.likes!=null?gon(n.likes)+" thích":"",n.dislikes!=null?gon(n.dislikes)+" không thích":"",n.comments!=null?gon(n.comments)+" bình luận":""].filter(Boolean).join(" · "):"";
+const doi=v=>v.w+" thắng "+v.d+" hoà "+v.l+" thua",thuy=v=>v.points!=null?"Swiss "+String(v.points).replace(".",","):"",
+ tuoi=v=>"hệ số thời gian "+so(v.time,2);
+function theDau(v){return e("li",null,e("button",{class:"the","aria-current":mo===v.id?"true":null,onclick:()=>xemDau(v.id)},
+  e("span",{class:"hang"},v.rank?[e("b",null,v.rank),bd(v.moves[moc])]:e("span",{class:"bd"},v.games+"/"+DT.rule.official+" trận")),anh(v),
+  e("span",null,e("span",{class:"td"},v.title),e("span",{class:"phu"},v.channel+" · "+ngay(v.published)),soYT(v.stats)?e("span",{class:"phu",style:"display:block"},soYT(v.stats)):null,
+   e("span",{class:"diem"},e("span",null,"Elo"),e("b",null,Math.round(v.elo)),v.change!=null?mauElo(v.change):null,e("span",null,[doi(v),thuy(v),tuoi(v)].filter(Boolean).join(" · ")))),
+  e("span",{class:"ly"},v.why)))}
+function veDau(){
+ const o=$("ds");o.replaceChildren();$("loc").replaceChildren(e("div",{class:"khoang",role:"group","aria-label":"Biến động trong"},MOC.map(([k,t])=>e("button",{"aria-pressed":String(k===moc),onclick:()=>{moc=k;ve()}},t))));
+ if(!DT){o.append(e("div",{class:"trong"},e("b",null,"Đấu trường đang được dựng"),"Máy chủ lập hồ sơ cho từng video rồi mới cho đấu, bạn quay lại sau nhé."));return}
+ const u=DT.rule,c=DT.cup,m=DT.monitor,phan=x=>Math.round(x*100)+" %",muc=(t,l)=>l.length?[e("h2",null,t+" ("+l.length+")"),e("ul",{class:"ds"},l.map(theDau))]:[];
+ o.append(e("p",{class:"phu"},(c?(c.ended?"Giải "+c.id+" vừa xong":"Giải "+c.id+", vòng "+c.round+"/"+c.rounds)+", "+c.n+" video, đã đấu "+c.played+" trận. ":"")+"Tổng cộng "+so(DT.counts.matches,0)+" trận, còn "+so(DT.counts.queue,0)+" video chờ lập hồ sơ."));
+ if(DT.videos.length)o.append(e("ol",{class:"ds"},DT.videos.map(theDau)));else o.append(e("div",{class:"trong"},e("b",null,"Chưa có thứ hạng chính thức"),"Mỗi video cần đủ "+u.official+" trận. Bên dưới là Elo tạm thời."));
+ o.append(...muc("Tạm thời, chưa đủ "+u.official+" trận",DT.wait.filter(v=>v.games)),...muc("Có hồ sơ, chờ đấu",DT.wait.filter(v=>!v.games)));
+ const goi=["profile","match","check"].map(k=>m.arena[k]),cau=goi.reduce((a,x)=>a+x.calls,0),tk=goi.reduce((a,x)=>a+x.in+x.out,0),dung=Object.values(m.used).reduce((a,b)=>a+b,0);
+ o.append(e("h2",null,"Luật đấu"),e("div",{class:"trong"},
+  e("p",null,"Mỗi giải "+u.rounds+" vòng theo thể thức Thụy Sĩ: vòng đầu ghép video có Elo gần nhau, từ vòng hai ghép video cùng điểm. Thắng 1 điểm, hoà nửa điểm, thua vẫn đấu tiếp. Sang giải mới điểm Swiss về 0, còn Elo giữ nguyên."),
+  e("p",null,"Gemini so hai video theo từng tiêu chí: "+Object.entries(u.weights).sort((a,b)=>b[1]-a[1]).map(([k,w])=>thuong(u.names[k]||k)+" "+phan(w)).join(", ")+". Phần cộng điểm do máy tính, không phải AI."),
+  e("p",null,"Điểm được nhân với hệ số thời gian: "+so(u.time.floor)+" + "+so(u.time.gain)+" ÷ (1 + số ngày tuổi ÷ "+u.time.days+"). Hơn từ "+u.win+" điểm trên 100 là thắng, ít hơn là hoà. Mọi video bắt đầu ở Elo "+u.elo+", hệ số K = "+u.k+"."),
+  e("p",null,u.engagement?"Lượt xem, lượt thích và bình luận cũng được tính vào điểm.":"Lượt xem, lượt thích và bình luận chỉ hiện để tham khảo, không tính vào điểm, vì YouTube chỉ cho phép hiển thị."),
+  e("p",null,"Kết quả do AI so sánh từ hồ sơ ngắn, chưa đối chiếu với nguồn ngoài, nên vẫn có thể sai.")),
+  e("h2",null,"Số đo của máy chủ"),e("div",{class:"trong"},[
+  "Lượt vừa rồi: "+m.matches+" trận, "+m.profiles+" hồ sơ mới, "+m.seconds+" giây, "+cau+" câu hỏi Gemini, "+gon(tk)+" token.","Hôm nay đã dùng "+dung+" trong "+m.cap+" câu hỏi miễn phí dành cho đấu trường, còn "+m.film_left+" phút xem video miễn phí.",
+  m.reuse!=null?"Hồ sơ dùng lại "+phan(m.reuse)+(m.check_rate!=null?", "+phan(m.check_rate)+" số trận được trọng tài thứ hai chấm lại.":"."):null,
+  m.judge.same!=null?"Kiểm tra ngẫu nhiên "+m.judge.pairs+" trận: hai trọng tài cho cùng kết quả "+phan(m.judge.same)+", trái ngược hẳn "+phan(m.judge.opposite)+".":null,
+  m.judge.first!=null?"Video đứng trước trong câu hỏi thắng "+phan(m.judge.first)+" số tiêu chí có phân định. Đúng ra phải gần 50 %, nên thứ tự luôn được bốc thăm.":null,
+  m.scan?"Rà soát "+m.scan+" video trong "+so(m.scan_seconds)+" giây.":null,m.paid?"Khoá Gemini đang dùng thuộc gói trả phí nên máy chủ đã tự dừng.":null].filter(Boolean).map(x=>e("p",null,x))))}
+async function xemDau(i,day=true){
+ if(!maTot(i))return;if(bang!=="elo")bang="elo";mo=i;ve();const c=$("ct");c.hidden=false;$("than").classList.add("co");document.body.classList.add("mo");
+ const dong=e("div",{class:"dau"},e("button",{class:"nut",onclick:()=>history.state&&history.state.xem?history.back():tat()},"Quay lại"));c.replaceChildren(dong,e("p",{class:"phu"},"Đang tải các trận đấu…"));if(day)history.pushState({xem:i},"","#dau-"+i);
+ let v;try{v=await lay("dau-truong/"+i+".json")}catch(x){if(mo===i)c.replaceChildren(dong,e("p",null,x.ma===404?"Video này không còn trang đấu trường.":"Không tải được các trận đấu. Kiểm tra mạng rồi bấm lại vào video."));return}
+ if(mo!==i)return;const u=DT.rule,ten=Object.keys(u.weights).map(k=>thuong(u.names[k]||k)),p=v.profile,co=new Set([...DT.videos,...DT.wait].map(x=>x.id)),hinh=e("div",null,anh(v)),toi=(id,t)=>e("a",{href:"https://www.youtube.com/watch?v="+id+"&t="+t[0]+"s",target:"_blank",rel:"noopener"},dai(t[0])+" đến "+dai(t[1]));
+ const muc=(t,...x)=>{x=x.flat().filter(Boolean);return x.length?[e("h2",null,t),...x]:[]},ro=t=>t.replace(/\bA\b/g,"video này").replace(/\bB\b/g,"đối thủ").replace(/^./,x=>x.toUpperCase());
+ const tran=m=>{const hon=ten.filter((_,k)=>m.votes[k]>.5),kem=ten.filter((_,k)=>m.votes[k]<.5),a=m.mine!=null?Math.round(m.mine):null;return e("div",{class:"yk"},
+  e("em",{class:m.result===1?"len":m.result===0?"xuong":""},(m.result==null?"Không phân định":m.result===1?"Thắng":m.result===0?"Thua":"Hoà")+(a!=null?" "+a+" – "+(100-a):"")+", Elo "+(m.result==null?"giữ nguyên":dau(m.change))),
+  e("p",null,"gặp ",co.has(m.foe)?e("a",{href:"#dau-"+m.foe,onclick:x=>{x.preventDefault();xemDau(m.foe)}},m.title):m.title),m.reason?e("p",null,ro(m.reason)):null,
+  hon.length||kem.length?e("p",{class:"phu"},[hon.length?"Hơn về "+hon.join(", ")+".":"",kem.length?"Kém về "+kem.join(", ")+".":""].filter(Boolean).join(" ")):null,
+  m.refs.map(r=>e("p",{class:"phu"},r.mine?"Video này ":"Đối thủ ",toi(r.mine?v.id:m.foe,r.t),": "+r.text)),e("p",{class:"phu"},"Giải "+m.cup+", vòng "+m.round+", "+luc(m.at)+(m.calls>1?", hai trọng tài cùng chấm":"")))};
+ const it=v.matches.slice(0,8),con=v.matches.slice(8),them=con.length?e("button",{class:"nut",onclick:()=>them.replaceWith(...con.map(tran))},"Xem thêm "+con.length+" trận"):null;
+ c.replaceChildren(dong,hinh,e("h3",null,v.title),e("p",{class:"phu"},v.channel+" · "+ngay(v.published)+(soYT(v.stats)?" · "+soYT(v.stats):"")),
+  e("div",{class:"tong"},e("div",null,v.rank?"Hạng":"Trạng thái",e("b",null,v.rank||"Tạm thời")),e("div",null,"Elo",e("b",null,Math.round(v.elo)+(v.change!=null?" ("+dau(v.change)+")":""))),v.points!=null?e("div",null,"Điểm Swiss",e("b",null,String(v.points).replace(".",","))):null,e("div",null,"Số trận",e("b",null,v.games))),
+  e("p",{class:"phu"},doi(v)+", "+tuoi(v)+(v.rank?"":". Đủ "+u.official+" trận mới được xếp hạng chính thức.")),
+  e("div",{class:"hang-nut"},e("button",{class:"nut chinh",onclick:()=>hinh.replaceChildren(e("iframe",{src:"https://www.youtube-nocookie.com/embed/"+v.id+"?autoplay=1&cc_load_policy=1&hl=vi",allow:"autoplay; encrypted-media; picture-in-picture; fullscreen",allowfullscreen:true,referrerpolicy:"strict-origin-when-cross-origin",title:v.title}))},"Xem ngay")),
+  ...muc("Vì sao đáng xem",e("p",null,v.why)),...muc("Elo qua các trận",v.history.length?bieuDo(v.history,true):e("p",null,"Video chưa đấu trận nào.")),
+  ...(it.length?muc("Các trận đã đấu",e("p",{class:"phu"},"Trọng tài AI chỉ so hồ sơ của hai video. Bấm vào mốc giờ để xem đúng đoạn làm bằng chứng."),it.map(tran),them):[]),
+  ...muc("Hồ sơ dùng để đấu",e("p",{class:"phu"},(p.from==="notes"?"AI viết từ nhận xét của các lần xem trước, tổng cộng ":"AI viết sau khi xem ")+dai(p.watched)+", bằng tiếng Anh, rồi dùng lại cho mọi trận."),e("p",null,p.topic),e("ul",null,p.claims.map(x=>e("li",null,x))),
+   [["Điểm mới",p.novel],["Giá trị thực tế",p.value],["Hạn chế",p.limits]].filter(x=>x[1]).map(([a,b])=>e("div",{class:"yk"},e("em",null,a),e("p",null,b))),p.evidence.map(x=>e("div",{class:"yk"},e("em",null,toi(v.id,x.t)),e("p",null,x.text)))));
+ c.scrollTop=0;if(matchMedia("(max-width:1023px)").matches)dong.firstChild.focus()}
 /* Tên giám khảo AI, viết cho dễ đọc */
 const giamKhao=j=>{const[a,b]=j.includes("|")?j.split("|"):["",j],t=b.replace(/^gemini/,"Gemini").replace(/-lite/," Lite").replace(/-flash/," Flash").replace(/-/g," ");return j==="xem trọn"?"Xem trọn video, cách chấm cũ":a==="chữ"?t+", chỉ đọc tiêu đề và mô tả":a?t+", cách chấm cũ":t};
 const CACH={single:"Mới một lượt chấm, đã đủ chắc vì khớp với điều máy đoán trước từ những video đã chấm.",average:"Lấy trung bình các lượt.",median:"Có lượt lệch quá 10 điểm nên chấm thêm và lấy lượt ở giữa.",trimmed:"Bỏ lượt cao nhất và thấp nhất rồi lấy trung bình."};
@@ -224,16 +278,17 @@ async function xem(i,day=true){
   ...(by.has(v.better)?muc("Video thay thế giá trị hơn",e("ul",{class:"ds"},the(by.get(v.better)))):[]));
  c.scrollTop=0;if(matchMedia("(max-width:1023px)").matches)dong.firstChild.focus()}
 function tat(){mo=null;$("ct").hidden=true;$("ct").replaceChildren();$("than").classList.remove("co");document.body.classList.remove("mo");if(D)ve()}
-onpopstate=()=>{const i=location.hash.slice(1);maTot(i)?xem(i,false):tat()};
+const moTheoDiaChi=()=>{const i=location.hash.slice(1);if(i.startsWith("dau-")&&maTot(i.slice(4))&&DT){xemDau(i.slice(4),false);return true}if(maTot(i)){if(bang==="elo")bang="live";xem(i,false);return true}return false};
+onpopstate=()=>{moTheoDiaChi()||tat()};
 async function lay(p){const r=await fetch(new URL(p,NOI),{cache:"no-cache"});if(!r.ok){const x=new Error("HTTP "+r.status);x.ma=r.status;throw x}return r.json()}
 async function tai(tay){
  const b=$("lai");b.disabled=true;b.textContent="Đang tải…";
- try{const cu=D&&D.updated,m=await lay("bang.json");if(!Array.isArray(m.videos)||!m.boards)throw new Error("bảng hỏng");TT=await lay("trang-thai.json").catch(()=>null);D=m;if(!D.videos.some(v=>v.moves["24h"].state!=="none")&&moc!=="1h")moc="1h";ve();if(tay&&cu===D.updated){$("bao").hidden=false;$("bao").textContent="Đây đã là bảng mới nhất. Máy chủ tự chạy lượt mới mỗi giờ."}}
+ try{const cu=D&&D.updated,m=await lay("bang.json");if(!Array.isArray(m.videos)||!m.boards)throw new Error("bảng hỏng");TT=await lay("trang-thai.json").catch(()=>null);DT=await lay("dau-truong.json").then(x=>x.v===1&&Array.isArray(x.videos)?x:null).catch(()=>DT);D=m;if(!D.videos.some(v=>v.moves["24h"].state!=="none")&&moc!=="1h")moc="1h";ve();if(tay&&cu===D.updated){$("bao").hidden=false;$("bao").textContent="Đây đã là bảng mới nhất. Máy chủ tự chạy lượt mới mỗi giờ."}}
  catch(x){$("bao").hidden=false;$("bao").textContent=D?"Không tải được bảng mới, đang hiện bảng lúc "+luc(D.updated)+".":x.ma===404?"Máy chủ chưa đăng bảng đầu tiên.":"Không tải được bảng xếp hạng. Kiểm tra mạng rồi bấm Cập nhật ngay.";if(!D)$("gio").textContent="Chưa có bảng để hiện"}
  b.disabled=false;b.textContent="Cập nhật ngay"}
 $("lai").onclick=()=>tai(true);
 setInterval(()=>{if(!document.hidden&&D){if(Date.now()-new Date(D.updated)>62*6e4)tai(false);else dauTrang()}},5*6e4);
-tai(false).then(()=>{const i=location.hash.slice(1);if(!D)return;if(maTot(i))xem(i,false);else if(D.videos.length&&matchMedia("(min-width:1024px)").matches)xem(D.videos[0].id,false)});
+tai(false).then(()=>{if(!D||moTheoDiaChi())return;if(D.videos.length&&matchMedia("(min-width:1024px)").matches)xem(D.videos[0].id,false)});
 </script>
 </body>
 </html>
