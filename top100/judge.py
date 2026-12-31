@@ -81,6 +81,32 @@ TRIAGE_ASK = DATA + """These are titles and descriptions of YouTube videos. Nobo
 about_ai: mainly about artificial intelligence. k: expected depth of knowledge. i: expected importance for the AI field. u: expected practical use for somebody who works with AI tools. hype: clickbait, exaggeration, get-rich promises, pure advertising. Ignore the fame of the channel and the speaker when you set k and i. guest: if the video is an interview, conversation or talk and its title or description names a speaker who is widely known (AI researcher, founder, executive, investor, scientist, public figure), that person's full name; otherwise empty. A video in which others merely talk about that person, or an AI imitation of them, is not an interview: leave guest empty. why: at most 14 words in natural Vietnamese with full diacritics (tiếng Việt có đủ dấu): what the video seems to offer."""
 
 
+QUICK = obj(videos=arr(obj(n=num(1, 99), about_ai=YES, shelf=enum(*S.HALF_LIFE), format=enum(*FORMATS), topics=arr(enum(*TOPICS)), companies=arr(STR), people=arr(STR), criteria=obj(**{k: num(0, 100) for k in S.WEIGHTS}), headline=STR)))
+QUICK_ASK = DATA + RUBRIC + """
+
+This is a first, quick score. For every video below you get its title, length and description and, where available, one or two short clips placed before this text and announced as "Video n". You have not seen the rest, so:
+- Judge only what the clips and the description really show. Do not reward promises. Where you cannot tell, stay near 50.
+- A: nothing has been checked yet. Go above 60 only if sources, data or a working demonstration are visible.
+- Do not let the fame of the channel, view numbers or a loud title raise any score.
+- about_ai: mainly about artificial intelligence. shelf: how fast the knowledge ages: news (weeks), fast (months; tied to a named model, product or price), slow (a year), timeless. people: AI people the content is really about.
+- headline: one short sentence in natural Vietnamese with full diacritics (tiếng Việt có đủ dấu) saying why it may or may not be worth watching.
+Return one entry for every video, with its number n."""
+
+
+def clips(v, n, sec):
+    """Những đoạn xem lướt: sau phần mở đầu và quá giữa video, nơi thường có nội dung chính. Video ngắn thì xem liền một đoạn."""
+    t = v["seconds"]
+    if t <= n * sec + 30: return [(0, min(t, n * sec))]
+    at = [.12] if n == 1 else [.12 + (.62 - .12) * k / (n - 1) for k in range(n)]
+    return [(int(t * x), int(t * x) + sec) for x in at]
+
+
+def quick_job(rows, n, sec, watch=True):
+    """Một câu hỏi chấm nhanh cho một lô video. Mỗi câu chỉ được kèm tối đa mười đoạn video."""
+    text = "\n\n".join(f"Video {k}: <<<{v['title']}>>> ({v['seconds'] // 60} min, {v['published'][:10]})\nDescription: <<<{(v['descr'] or '')[:700]}>>>" for k, v in enumerate(rows, 1))
+    return QUICK_ASK + "\n\n" + text, QUICK, [(f"Video {k}, clip {m}:", v["id"], a, b) for k, v in enumerate(rows, 1) for m, (a, b) in enumerate(clips(v, n, sec), 1)] if watch else []
+
+
 REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 LINK = re.compile(r"github\.com/(?!(?:features|topics|orgs|sponsors|marketplace|settings|apps|search|collections|trending|login|about|pricing|enterprise|blog)/)(" + REPO.pattern + ")", re.I)
 

@@ -16,6 +16,9 @@ def seconds(s):
     return sum(int(x or 0) * k for x, k in zip(m.groups(), (86400, 3600, 60, 1))) if m else 0
 
 
+def number(x): return int(x) if str(x or "").isdigit() else None
+
+
 class YouTube:
     def __init__(self, net, store, key, day, budget=8000, searches=48, api=API):
         self.net, self.store, self.key, self.day, self.budget, self.searches, self.api = net, store, key, day, budget, searches, api
@@ -43,9 +46,10 @@ class YouTube:
             raise
         return [(i["contentDetails"]["videoId"], i["contentDetails"].get("videoPublishedAt", "")) for i in b.get("items", [])]
 
-    def search(self, q, now, days=None, order="relevance", length=None):
+    def search(self, q, now, days=None, order="relevance", length=None, live=False):
         p = dict(part="id", type="video", q=q, maxResults=50, order=order, relevanceLanguage="vi" if re.search("[ăâđêôơưạ-ỹ]", q.lower()) else "en", safeSearch="moderate", videoEmbeddable="true")
         if length: p["videoDuration"] = length
+        if live: p["eventType"] = "live"
         if days: p["publishedAfter"] = (now - timedelta(days=days)).strftime("%Y-%m-%dT00:00:00Z")
         return [i["id"]["videoId"] for i in self.ask("search", 100, now, **p).get("items", []) if "videoId" in i.get("id", {})]
 
@@ -53,12 +57,13 @@ class YouTube:
         """Thông tin video, 50 video một đơn vị. Video bị xoá hay chuyển riêng tư thì không có trong câu trả lời."""
         out = {}
         for k in range(0, len(ids), 50):
-            b = self.ask("videos", 1, now, tag=False, part="snippet,contentDetails,status", id=",".join(ids[k:k + 50]))
+            b = self.ask("videos", 1, now, tag=False, part="snippet,contentDetails,status,statistics,liveStreamingDetails", id=",".join(ids[k:k + 50]))
             for i in b.get("items", []):
-                s, st = i["snippet"], i.get("status", {}); th = s.get("thumbnails", {})
+                s, st, n, on = i["snippet"], i.get("status", {}), i.get("statistics", {}), i.get("liveStreamingDetails", {}); th = s.get("thumbnails", {})
                 out[i["id"]] = {"id": i["id"], "title": s.get("title", ""), "channel": s.get("channelTitle", ""), "channel_id": s.get("channelId", ""), "published": s.get("publishedAt", ""),
                     "seconds": seconds(i.get("contentDetails", {}).get("duration")), "lang": (s.get("defaultAudioLanguage") or s.get("defaultLanguage") or "").split("-")[0].lower(), "descr": s.get("description", "")[:3000],
                     "thumb": (th.get("medium") or th.get("high") or th.get("default") or {}).get("url", ""), "live": s.get("liveBroadcastContent", "none") != "none",
+                    "views": number(n.get("viewCount")), "comments": number(n.get("commentCount")), "watching": number(on.get("concurrentViewers")),
                     "ok": st.get("privacyStatus", "public") == "public" and st.get("embeddable", True) and st.get("uploadStatus", "processed") in ("processed", "uploaded")}
         return out
 
@@ -81,6 +86,10 @@ def find(yt, cfg, now, turn, log):
             for i in yt.search(q, now, days=14 if recent else 180 if how else None): got.setdefault(i, "tìm " + q)
         except NoQuota as e: log(str(e)); break
         except (Refused, Lost) as e: log(f"Tìm “{q}”: {e}")
+    if cfg.get("live") and turn % 3 == 0: # ba giờ một lần tìm buổi đang phát trực tiếp, để đo được số người xem trước khi nó kết thúc
+        try:
+            for i in yt.search(cfg["live"][turn // 3 % len(cfg["live"])], now, order="viewCount", live=True): got.setdefault(i, "đang phát trực tiếp")
+        except (NoQuota, Refused, Lost) as e: log(f"Tìm buổi phát trực tiếp: {e}")
     who, long = person(cfg, turn)
     if who:
         try:

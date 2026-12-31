@@ -16,7 +16,7 @@ from . import ranking as R
 from . import scoring as S
 from .facts import Facts
 from .gemini import Blocked, Gemini, NoBudget, Unreadable
-from .judge import HOWTO, TRIAGE, TRIAGE_ASK, Judge, triage_text, useful
+from .judge import HOWTO, TRIAGE, TRIAGE_ASK, Judge, quick_job, triage_text, useful
 from .net import Lost, Net, Refused, hide
 from .publish import publish, trouble
 from .store import Store
@@ -38,7 +38,7 @@ def portion(per_run, per_day, used, now, least):
 
 
 class Run:
-    def __init__(self, store, yt, ai, facts, cfg, now, log): self.store, self.yt, self.ai, self.facts, self.cfg, self.now, self.log, self.bad, self.worked = store, yt, ai, facts, cfg, now, log, [], False; self.start = ai.clock()
+    def __init__(self, store, yt, ai, facts, cfg, now, log): self.store, self.yt, self.ai, self.facts, self.cfg, self.now, self.log, self.bad, self.worked = store, yt, ai, facts, cfg, now, log, [], False; self.start = ai.clock(); self.fresh = 0
 
     def step(self, name, f):
         """Một bước hỏng thì ghi lại rồi làm tiếp bước sau; hỏng hết thì cả lượt coi như thất bại và bảng cũ được giữ."""
@@ -50,21 +50,35 @@ class Run:
     # ---- Tìm video mới, cập nhật thông tin video cũ
     def discover(self):
         turn = int(self.now.timestamp() // 3600); got = find(self.yt, self.cfg, self.now, turn, self.log); new = [i for i in got if self.store.video(i) is None]
-        ranked = [r["video"] for r in self.store.q("select video from snap_rows where at = (select max(at) from snaps)")]
+        self.store.do("update videos set state = 'live' where state = 'skip' and why = 'đang hoặc sắp phát trực tiếp'")
+        # Mỗi giờ lấy lại số liệu của video đang phát, video trong bảng và video xếp đầu hàng chờ; còn chỗ thì tới video lâu chưa xem lại. 50 video chỉ tốn một đơn vị hạn mức
+        first = [r["id"] for r in self.store.q("select id from videos where state = 'live' limit 100")] + [r["video"] for r in self.store.q("select video from results")] + [r["id"] for r in self.store.q("select id from videos where state in ('reading', 'read', 'triaged') order by priority desc limit 120")]
         rest = [r["id"] for r in self.store.q("select id from videos where state in ('done', 'reading', 'triaged') order by checked limit 100")]
-        old = list(dict.fromkeys((ranked if turn % 6 == 0 else []) + rest))[:150]; info = self.yt.details(new + old, self.now); n = 0; self.worked = True
+        old = list(dict.fromkeys(first + rest))[:400]; info = self.yt.details(new + old, self.now); n = 0; self.worked = True
         for i in new:
             v = info.get(i)
             if v is None: continue
-            self.store.upsert(v, self.now); why = self.unfit(v); n += why is None
-            if why: self.store.state(i, "skip", why)
+            self.store.upsert(v, self.now); n += self.sort(v)
         for i in old:
             if i not in info or not info[i]["ok"]: self.store.state(i, "gone", "video đã bị xoá, chuyển riêng tư hoặc không cho phát ngoài YouTube"); continue
-            if self.store.upsert(info[i], self.now) == "changed": self.again(i, "tiêu đề hoặc thời lượng đổi")
+            was = self.store.video(i); diff = self.store.upsert(info[i], self.now)
+            if was["state"] == "live":
+                if not info[i]["live"]: n += self.sort(info[i])
+                elif (self.now - S.when(was["first_seen"])).days >= 3: self.store.state(i, "skip", "phát trực tiếp liên tục nhiều ngày")
+                else: self.store.count(info[i], self.now)
+                continue
+            self.store.count(info[i], self.now)
+            if diff == "changed": self.again(i, "tiêu đề hoặc thời lượng đổi")
         self.log(f"Tìm thấy {len(got)} video, {len(new)} chưa từng thấy, {n} hợp lệ")
 
+    def sort(self, v):
+        """Video vừa gặp, hoặc buổi trực tiếp vừa phát xong: hợp lệ thì chờ sàng lọc, đang phát thì để đó đo số người xem, còn lại thì bỏ."""
+        why = self.unfit(v)
+        if v["live"] and why in (None, "quá ngắn", "quá dài"): self.store.state(v["id"], "live"); self.store.count(v, self.now); return False
+        if why: self.store.state(v["id"], "skip", why); return False
+        self.store.state(v["id"], "new"); self.store.count(v, self.now); return True
+
     def unfit(self, v):
-        if v["live"]: return "đang hoặc sắp phát trực tiếp"
         if not v["ok"]: return "không công khai hoặc không cho phát ngoài YouTube"
         if v["seconds"] < self.cfg["min_seconds"]: return "quá ngắn"
         if v["seconds"] > self.cfg["max_seconds"]: return "quá dài"
@@ -77,20 +91,61 @@ class Run:
 
     # ---- Đoán trước video nào đáng xem, chỉ theo tiêu đề và mô tả
     def triage(self):
-        waiting = self.store.one("select count(*) n from videos where state = 'new'")["n"]
-        for _ in range(self.cfg["triage_batches"] * (3 if waiting > 200 else 1)): # mới chạy lần đầu hoặc bị dồn thì sàng nhiều hơn
-            rows = self.store.q("select * from videos where state = 'new' order by published desc limit 30")
-            if not rows: return
-            r, _m = self.ai.ask("read", TRIAGE_ASK + "\n\n" + triage_text(rows), TRIAGE, self.now, viet=True); by = {x["n"]: x for x in r["videos"]}; self.worked = True
-            for n, v in enumerate(rows, 1):
+        waiting = self.store.one("select count(*) n from videos where state = 'new'")["n"]; most = 30 if waiting > 200 else self.cfg["triage_batches"] # mới chạy lần đầu hoặc bị dồn thì sàng hết một lần, hỏi nhiều câu cùng lúc
+        rows = self.store.q("select * from videos where state = 'new' order by published desc limit ?", 30 * most); lots = [rows[k:k + 30] for k in range(0, len(rows), 30)]; bad = ""
+        if not lots: return
+        for lot, (r, m) in zip(lots, self.ai.many([(TRIAGE_ASK + "\n\n" + triage_text(lot), TRIAGE, []) for lot in lots], self.now)):
+            if r is None: bad = m; continue
+            by = {x["n"]: x for x in r["videos"]}; self.worked = True
+            for n, v in enumerate(lot, 1):
                 x = by.get(n)
-                if x is None:
-                    self.store.do("update videos set tries = tries + 1, state = case when tries >= 2 then 'skip' else 'new' end where id = ?", v["id"]); continue
-                if not x["about_ai"]: self.store.state(v["id"], "skip", "không nói về AI"); continue
-                p = .45 * x["k"] + .4 * useful(x) - .25 * x["hype"] + 15; long = v["seconds"] / 3600
-                p -= 2 * max(0, long - 2) if x["guest"].strip() else 4 * max(0, long - 1) # video rất dài tốn nhiều lượt đọc; phỏng vấn vốn dài nên trừ nhẹ hơn
-                if v["seconds"] < 180 and x["format"] not in HOWTO: p -= 15 # đoạn cắt một hai phút chỉ đáng đọc trước khi nó là mẹo dùng được ngay
-                self.store.do("update videos set state = 'triaged', triage = ?, priority = ? where id = ?", json.dumps(x, ensure_ascii=False), round(p, 2), v["id"])
+                if x is None: self.store.do("update videos set tries = tries + 1, state = case when tries >= 2 then 'skip' else 'new' end where id = ?", v["id"])
+                elif not x["about_ai"]: self.store.state(v["id"], "skip", "không nói về AI")
+                else: self.store.do("update videos set state = 'triaged', triage = ? where id = ?", json.dumps(x, ensure_ascii=False), v["id"])
+        self.order()
+        if bad: self.log(f"Sàng lọc còn sót: {hide(bad)[:200]}")
+
+    def order(self):
+        """Mức ưu tiên đọc kỹ của mọi video đang chờ. Đã chấm nhanh thì theo điểm nhanh, chưa thì theo tiêu đề và mô tả. Video dài bị trừ nhẹ, vì mỗi ngày AI chỉ được đọc có hạn: đọc hai video ngắn thường đáng hơn một video dài gấp đôi."""
+        quick, stats, done = self.store.quicks(), self.store.stats(), {r["video"] for r in self.store.q("select video from results")}
+        for v in self.store.q("select id, published, seconds, triage, priority from videos where state in ('triaged', 'reading', 'read')"):
+            t = json.loads(v["triage"] or "{}"); k = quick.get(v["id"]); m = v["seconds"] / 60; h = self.pull(stats.get(v["id"]), v["published"])
+            if k: p = self.fast(k, v, h)
+            else: p = .45 * t.get("k", 0) + .4 * useful(t) - .25 * t.get("hype", 0) + 15 + (.1 * (h - 50) if h is not None and self.cfg.get("popularity", {}).get("weight") else 0)
+            p -= min(14, .06 * m) if (t.get("guest") or "").strip() else min(18, .15 * m)
+            if v["seconds"] < 180 and t.get("format") not in HOWTO: p -= 15 # đoạn cắt một hai phút chỉ đáng đọc trước khi nó là mẹo dùng được ngay
+            p += 15 * (v["id"] in done) # tiêu đề hay thời lượng đổi nên phải chấm lại
+            if abs(p - (v["priority"] or 0)) > .01: self.store.do("update videos set priority = ? where id = ?", round(p, 2), v["id"])
+
+    # ---- Chấm nhanh: AI xem lướt vài đoạn ngắn của nhiều video cùng lúc
+    def quick(self):
+        """Đủ 100 video có điểm ngay, trong lúc chờ đọc kỹ từng video. Điểm nhanh chỉ để tham khảo và để biết nên đọc kỹ video nào trước; nó không đưa video vào bảng chính."""
+        c = self.cfg.get("quick")
+        if not c: return
+        began = self.ai.clock(); have = self.store.quicks(); room = max(40, 100 - self.store.one("select count(*) n from results")["n"]); sec = c["clips"] * c["seconds"]
+        top = self.store.q("select * from videos where state = 'triaged' and tries < 4 order by priority desc limit ?", room); known = self.store.one("select count(*) n from quick k join videos v on v.id = k.video where v.state = 'triaged'")["n"]; first = known < room / 2
+        rows = [v for v in top if v["id"] not in have][:c["per_run"] if first else c["per_hour"]] # đã đủ một bảng điểm nhanh thì mỗi giờ chỉ thêm vài video mới nổi bật, phần còn lại dành cho đọc kỹ
+        if not rows: return
+        left = min(c["minutes_per_day"] * 60 - self.store.used(self.ai.day, "luot"), self.ai.video_daily - self.store.used(self.ai.day, "video")); watch = rows[:max(0, int(left // sec))]; lots = [watch[k:k + c["batch"]] for k in range(0, len(watch), c["batch"])]
+        job = lambda lot, see=True: quick_job(lot, c["clips"], c["seconds"], see); got = 0; missed = rows[len(watch):]; why = ""
+        for see in (True, False): # đoạn video nào không mở được thì chấm theo tiêu đề và mô tả, và ghi rõ là chưa xem
+            if not see: lots = [missed[k:k + 10] for k in range(0, len(missed), 10)]; missed = []
+            for lot, (r, m) in zip(lots, self.ai.many([job(lot, see) for lot in lots], self.now)):
+                if r is None: why = m; missed += lot if see else []; continue
+                by = {x["n"]: x for x in r["videos"]}; self.worked = True
+                if see: self.store.use(self.ai.day, "luot", sum(b - a for _, _, a, b in job(lot)[2]))
+                for n, v in enumerate(lot, 1):
+                    x = by.get(n)
+                    if x is None: continue
+                    if not x["about_ai"]: self.store.state(v["id"], "skip", "không nói về AI"); continue
+                    self.store.do("insert or replace into quick values(?, ?, ?, ?, ?)", v["id"], json.dumps(x | {"watched": see, "seconds": min(v["seconds"], sec) if see else 0}, ensure_ascii=False), round(S.quality(x["criteria"]), 2), m, self.now.isoformat()); got += 1
+        self.order(); self.fresh = got if first else 0
+        self.log(f"Chấm nhanh {got} trong {len(rows)} video, {self.ai.clock() - began:.0f} giây" + (f". Còn sót: {hide(why)[:200]}" if why else ""))
+
+    def pull(self, stats, published): return S.popularity(stats, S.when(published), self.now, self.cfg.get("popularity", {})) if published else None
+    def fast(self, k, v, h):
+        """Điểm nhanh theo đúng công thức chính, nhưng chưa có kiểm chứng và chưa có điểm phạt."""
+        return round(S.rank_score(k["q"], S.freshness(k["shelf"], S.when(v["published"]), self.now), S.match(k, self.cfg["interests"]), 0, h, self.cfg.get("popularity", {}).get("weight", 0)), 2)
 
     # ---- Đọc và chấm
     def queue(self):
@@ -117,6 +172,7 @@ class Run:
         return out
 
     def judge(self):
+        if self.fresh >= 40: self.log("Vừa chấm nhanh một loạt video, đăng bảng ngay; đọc kỹ để lượt sau"); return
         j = Judge(self.ai, self.store, self.facts, self.now, self.log); done = lost = 0
         for v in self.queue():
             if not self.ai.room(300) or self.ai.clock() - self.start > LIMIT: break
@@ -161,11 +217,12 @@ class Run:
     # ---- Xếp hạng, không cần AI
     def score(self, r):
         r["f"] = round(S.freshness(r["shelf"], S.when(r["published"]), self.now, r["superseded"]), 2); r["m"] = round(S.match(r["tags"], self.cfg["interests"]), 2)
-        return round(S.rank_score(r["q"], r["f"], r["m"], r["penalty"]), 2)
+        r["stats"] = (self.nums if hasattr(self, "nums") else self.store.stats()).get(r["id"]); r["h"] = self.pull(r["stats"], r["published"]); w = self.cfg.get("popularity", {}).get("weight", 0)
+        return round(S.rank_score(r["q"], r["f"], r["m"], r["penalty"], r["h"], w), 2)
     def status(self, r): return S.status(r["evidence"], r["confidence"], r["material_error"], False)
 
     def rank(self):
-        all_ = []
+        all_ = []; self.nums = self.store.stats()
         for r in self.store.results():
             v = self.store.video(r["id"])
             if v is None or v["state"] == "gone": continue
@@ -213,12 +270,12 @@ def update(data, cfg, net, keys, now, log, due=False, make=None):
         ai = Gemini(net, store, keys["gemini"], day, calls, lim["ai_calls_per_day"], lim["video_minutes_per_day"] * 60, film, say)
         if make: yt, ai = make(yt, ai)
         r = Run(store, yt, ai, Facts(net, store, cfg["feeds"], now, say, cfg.get("manuals")), cfg, now, say)
-        for name, f in (("Tìm video", r.discover), ("Sàng lọc", r.triage), ("Chấm điểm", r.judge), ("Đối chiếu lại", r.recheck)): r.step(name, f)
+        for name, f in (("Tìm video", r.discover), ("Sàng lọc", r.triage), ("Chấm nhanh", r.quick), ("Chấm điểm", r.judge), ("Đối chiếu lại", r.recheck)): r.step(name, f)
         if r.bad and not r.worked: # không nguồn nào trả lời: bảng tính lại cũng chẳng có gì mới, giữ bảng cũ và nói thật
             store.do("update runs set end = ?, note = ? where at = ?", now.isoformat(), "\n".join(lines)[-4000:], now.isoformat()); trouble(data, now, "; ".join(r.bad)); return "failed"
         rows, wait, out, twins, wrong = r.rank(); before = store.rows_of(store.last_snap()) if store.last_snap() else {}; why = sane(rows, before)
         if why: say("Không đăng bảng mới: " + why); store.do("update runs set end = ?, note = ? where at = ?", now.isoformat(), "\n".join(lines)[-4000:], now.isoformat()); trouble(data, now, why); return "failed"
-        store.snapshot(now, rows); publish(data, store, cfg, now, rows, wait, out, twins, wrong, r.bad); store.thin(now)
+        store.snapshot(now, rows); publish(data, store, cfg, now, rows, wait, out, twins, wrong, r.bad, r); store.thin(now)
         store.do("update runs set end = ?, ok = 1, note = ? where at = ?", now.isoformat(), "\n".join(lines)[-4000:], now.isoformat()); return "ok"
     except Exception as e:
         log("Lỗi không lường trước: " + hide(repr(e))); trouble(data, now, "lỗi trong chương trình: " + type(e).__name__); raise

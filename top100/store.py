@@ -15,6 +15,8 @@ create table if not exists evals(video text, n int, round int, blind int, model 
 create table if not exists results(video text primary key, json text, at text);
 create table if not exists score_log(video text, at text, q real, r real, conf real, why text);
 create table if not exists pairs(a text, b text, verdict text, why text, at text, primary key(a, b));
+create table if not exists quick(video text primary key, json text, q real, model text, at text);
+create table if not exists stats(video text primary key, views int, comments int, live int, at text);
 create table if not exists snaps(at text primary key, n int);
 create table if not exists snap_rows(at text, video text, rank int, score real, primary key(at, video));
 create index if not exists s_video on snap_rows(video, at);
@@ -63,6 +65,12 @@ class Store:
         diff = old["title"] != v["title"] or old["seconds"] != v["seconds"]
         self.do("update videos set title=?, channel=?, seconds=?, lang=?, descr=?, thumb=?, checked=? where id=?", v["title"], v["channel"], v["seconds"], v["lang"] or old["lang"], v["descr"], v["thumb"], now.isoformat(), v["id"])
         return "changed" if diff else "same"
+    def count(self, v, now):
+        """Số liệu công khai của YouTube, giữ nguyên như nhận được. Người xem trực tiếp thì giữ mức cao nhất từng đo, vì phát xong là YouTube không cho biết nữa."""
+        if v.get("views") is None and not v.get("watching"): return
+        self.do("insert into stats values(?, ?, ?, ?, ?) on conflict(video) do update set views = excluded.views, comments = excluded.comments, live = max(coalesce(live, 0), excluded.live), at = excluded.at", v["id"], v.get("views"), v.get("comments"), v.get("watching") or 0, now.isoformat())
+    def stats(self): return {r["video"]: {"views": r["views"], "comments": r["comments"], "live": r["live"] or None, "at": r["at"]} for r in self.q("select * from stats")}
+    def quicks(self): return {r["video"]: json.loads(r["json"]) | {"q": r["q"]} for r in self.q("select * from quick")}
     def state(self, i, s, why=""): self.do("update videos set state = ?, why = ? where id = ?", s, why[:400], i)
 
     def result(self, i): r = self.one("select json from results where video = ?", i); return json.loads(r["json"]) if r else None
@@ -114,4 +122,5 @@ class Store:
         self.do("delete from used where day < ?", (now - timedelta(days=40)).date().isoformat()); self.do("delete from cache where at < ?", (now - timedelta(days=60)).isoformat())
         # thông tin video không dùng nữa thì không giữ quá 30 ngày; chỉ để lại mã để khỏi xét lại
         self.do("update videos set title = '', channel = '', descr = '', thumb = '', triage = null where state in ('skip', 'gone', 'unreadable') and checked < ?", (now - timedelta(days=30)).isoformat())
+        self.do("delete from stats where at < ? or video in (select id from videos where state in ('skip', 'gone', 'unreadable'))", (now - timedelta(days=30)).isoformat()); self.do("delete from quick where video in (select id from videos where state in ('skip', 'gone', 'unreadable'))")
         self.do("delete from runs where at < ?", (now - timedelta(days=40)).isoformat())

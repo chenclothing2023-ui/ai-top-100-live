@@ -1,4 +1,5 @@
 """Công thức chấm điểm V2.0. Chỉ có phép tính, không gọi mạng, để kiểm thử được từng con số."""
+import math
 from datetime import datetime
 
 WEIGHTS = {"A": .25, "K": .20, "I": .15, "N": .10, "U": .10, "E": .10, "T": .05, "O": .05}
@@ -29,9 +30,28 @@ def quality(c):
     return sum(w * clamp(c[k]) for k, w in WEIGHTS.items())
 
 
-def rank_score(q, f, m, p):
-    """R = MAX(0, MIN(100, 0.8Q + 0.1F + 0.1M − P))"""
-    return max(0.0, min(100.0, .8 * clamp(q) + .1 * clamp(f) + .1 * clamp(m) - max(0.0, float(p))))
+def rank_score(q, f, m, p, h=None, w=0.0):
+    """
+    R = MAX(0, MIN(100, (0.8 − w)Q + 0.1F + 0.1M + wH − P))
+    H là sức hút (lượt xem, lượt xem trực tiếp, bình luận), w là tỉ trọng đặt trong cau_hinh.json. Video không có số liệu thì không được lợi cũng không bị thiệt: phần w trả về cho Q.
+    """
+    if h is None: h = q
+    return max(0.0, min(100.0, (.8 - w) * clamp(q) + .1 * clamp(f) + .1 * clamp(m) + w * clamp(h) - max(0.0, float(p))))
+
+
+def popularity(stats, published, now, cfg):
+    """
+    H: sức hút 0–100. Tính theo bậc mười, vì hơn nhau một triệu hay hai triệu lượt xem không nói lên gì nhiều.
+    Lượt xem: nửa theo tổng (3 triệu là đủ điểm), nửa theo mỗi ngày (100 nghìn là đủ điểm) để video mới không thua thiệt. Bình luận: 30 nghìn là đủ điểm. Người xem trực tiếp cùng lúc, lấy mức cao nhất đo được: 100 nghìn là đủ điểm.
+    Con số nào không có (không phát trực tiếp, tắt bình luận) thì chia lại tỉ trọng cho những con số còn lại.
+    """
+    if not stats or stats.get("views") is None: return None
+    log = lambda n, full: 100 * min(1.0, math.log10(1 + max(0, n)) / math.log10(1 + full)); days = max(1.0, (now - published).total_seconds() / 86400)
+    got = {"views": (log(stats["views"], 3e6) + log(stats["views"] / days, 1e5)) / 2}
+    if stats.get("comments") is not None: got["comments"] = log(stats["comments"], 3e4)
+    if stats.get("live"): got["live"] = log(stats["live"], 1e5)
+    total = sum(cfg.get(k, 0) for k in got)
+    return round(sum(x * cfg.get(k, 0) for k, x in got.items()) / total, 1) if total else None
 
 
 def tier(score):

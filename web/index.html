@@ -108,7 +108,7 @@ footer{color:var(--chu2);font-size:14px;margin-top:32px;max-width:80ch}
 <nav class="hang-nut" id="bang" aria-label="Các bảng"></nav>
 <div class="loc" id="loc"></div>
 <div id="than"><main id="ds"></main><aside id="ct" hidden aria-label="Chi tiết video"></aside></div>
-<footer>Điểm do AI đọc nội dung video, đối chiếu các ý chính với nguồn bên ngoài rồi chấm ít nhất hai lượt. AI vẫn có thể sai, nên hãy xem phần nguồn kiểm chứng. Không tính lượt xem, và biến động thứ hạng không cộng vào điểm.</footer>
+<footer><p>Bảng chính: AI đọc nội dung video, đối chiếu các ý chính với nguồn bên ngoài rồi chấm ít nhất hai lượt. Điểm nhanh: AI chỉ xem lướt vài đoạn ngắn, chưa đối chiếu nguồn. AI vẫn có thể sai, nên hãy xem phần nguồn kiểm chứng.</p><p id="cong-thuc"></p></footer>
 </div>
 <script>
 "use strict";
@@ -123,6 +123,9 @@ const gio=(s,o)=>new Date(s).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"
 const luc=s=>gio(s,{hour:"2-digit",minute:"2-digit"})+" ngày "+gio(s,{day:"2-digit",month:"2-digit"});
 const ngay=s=>gio(s,{day:"2-digit",month:"2-digit",year:"numeric"});
 function dai(s){const h=Math.floor(s/3600),m=Math.floor(s%3600/60),g=String(s%60).padStart(2,"0");return h?h+":"+String(m).padStart(2,"0")+":"+g:m+":"+g}
+/* Số liệu công khai của YouTube, giữ nguyên, chỉ viết gọn */
+const gon=n=>n>=1e6?so(n/1e6)+" triệu":n>=1e4?so(n/1e3,0)+" nghìn":so(n,0);
+const luot=n=>n&&n.views!=null?[gon(n.views)+" lượt xem",n.comments!=null?gon(n.comments)+" bình luận":null,n.live?"có lúc "+gon(n.live)+" người xem trực tiếp":null].filter(Boolean).join(" · "):"";
 const maTot=i=>/^[\w-]{11}$/.test(i);
 function bd(m){
  if(!m||m.state==="none")return e("span",{class:"bd",title:"Chưa đủ lịch sử để so"},"chưa có");
@@ -133,20 +136,22 @@ function bd(m){
 function anh(v){return e("span",{class:"anh"},v.thumb&&/^https:\/\/i\d?\.ytimg\.com\//.test(v.thumb)?e("img",{src:v.thumb,alt:"",loading:"lazy",width:320,height:180}):null,e("i",null,dai(v.seconds)))}
 /* Phỏng vấn thì ghi luôn tên khách mời */
 const khach=v=>v.guess!=null?"":v.format==="interview"&&v.tags.guests&&v.tags.guests.length?"Phỏng vấn "+v.tags.guests.join(", "):["tutorial","tips","repo"].includes(v.format)?D.names.formats[v.format]:"",loai=v=>khach(v)||D.names.formats[v.format]||v.format;
-function the(v){
- const xep=v.rank!=null, so_bo=v.guess!=null;
+function the(v,n){
+ const xep=v.rank!=null, so_bo=v.guess!=null, nhanh=so_bo&&v.quick;
  return e("li",null,e("button",{class:"the","aria-current":mo===v.id?"true":null,onclick:()=>so_bo?window.open("https://www.youtube.com/watch?v="+v.id,"_blank","noopener"):xem(v.id)},
-  e("span",{class:"hang"},xep?[e("b",null,v.rank),bd(v.moves[moc])]:e("span",{class:"bd"},so_bo?(v.reading?"đang đọc":"sơ bộ"):"chờ")),
+  e("span",{class:"hang"},xep?[e("b",null,v.rank),bd(v.moves[moc])]:nhanh&&Number.isInteger(n)?[e("b",null,n+1),e("span",{class:"bd"},v.reading?"đang đọc":"nhanh")]:e("span",{class:"bd"},so_bo?(v.reading?"đang đọc":"sơ bộ"):"chờ")),
   anh(v),
-  e("span",null,e("span",{class:"td"},v.title),e("span",{class:"phu"},(khach(v)?khach(v)+" · ":"")+v.channel+" · "+ngay(v.published)),
-   so_bo?e("span",{class:"diem"},"Đoán sơ bộ khoảng "+v.guess+" điểm"):e("span",{class:"diem"},e("b",null,so(v.score)),e("span",{class:"bac "+v.tier},v.tier),"Tin cậy "+Math.round(v.confidence)+" %")),
+  e("span",null,e("span",{class:"td"},v.title),e("span",{class:"phu"},(khach(v)?khach(v)+" · ":"")+v.channel+" · "+ngay(v.published)),luot(v.stats)?e("span",{class:"phu"},luot(v.stats)):null,
+   nhanh?e("span",{class:"diem"},e("b",null,so(v.score)),e("span",{class:"bac "+v.tier},v.tier),v.watched?"Xem lướt "+v.watched+" giây":"Chỉ dựa trên tiêu đề và mô tả"):so_bo?e("span",{class:"diem"},"Đoán sơ bộ khoảng "+v.guess+" điểm"):e("span",{class:"diem"},e("b",null,so(v.score)),e("span",{class:"bac "+v.tier},v.tier),"Tin cậy "+Math.round(v.confidence)+" %")),
   e("span",{class:"ly"},so_bo?v.why:v.headline)))}
 function hop(v){
  const t=v.tags||{},p=v.seconds/60,d=loc.dai;
  return(!loc.cty||(t.companies||[]).includes(loc.cty))&&(!loc.ng||(t.people||[]).includes(loc.ng))&&(!loc.cd||(t.topics||[]).includes(loc.cd))&&(!loc.ngu||v.lang===loc.ngu)&&(!loc.diem||v.score>=+loc.diem)&&(!d||(d==="a"?p<10:d==="b"?p>=10&&p<30:d==="c"?p>=30&&p<60:p>=60))}
 function chon(k,ten,ds){return e("select",{"aria-label":ten,onchange:x=>{loc[k]=x.target.value;ve()}},e("option",{value:""},ten),ds.map(([a,b])=>{const o=e("option",{value:a},b);o.selected=loc[k]===a;return o}))}
 function gop(k){const n=new Map();for(const v of D.videos)for(const x of v.tags[k]||[])n.set(x,(n.get(x)||0)+1);return[...n].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]))}
+const ct=()=>{const f=D.formula;return f?"Điểm = "+[["chất lượng",f.q],["độ mới",f.f],["hợp chủ đề",f.m],["sức hút",f.h]].filter(x=>x[1]).map(x=>so(x[1]*100,0)+" % "+x[0]).join(" + ")+" − điểm phạt.":""};
 function dauTrang(){
+ $("cong-thuc").textContent=ct()+(D.formula&&D.formula.h?" Sức hút tính từ lượt xem, bình luận và số người xem trực tiếp. Các con số này lấy từ YouTube, còn điểm là của riêng AI TOP 100 LIVE, không phải của YouTube.":"")+" Biến động thứ hạng không cộng vào điểm.";
  const n=Date.now(),cu=(n-new Date(D.updated))/3600e3;
  $("gio").textContent="Cập nhật "+luc(D.updated)+" giờ Việt Nam, lần tới "+(new Date(D.next)>n?"khoảng "+gio(D.next,{hour:"2-digit",minute:"2-digit"}):"sắp chạy");
  const b=$("bao");b.hidden=true;
@@ -166,7 +171,9 @@ function ve(){
  if(bang==="live"){
   if(D.out.length)o.append(e("h2",null,"Vừa rời bảng"),e("ul",{class:"ds"},D.out.map(v=>e("li",{class:"trong"},e("b",null,v.title),"OUT, trước đó hạng "+v.was+": "+v.why))));
   const w=D.wait.filter(hop);if(w.length)o.append(e("h2",null,"Chờ kiểm chứng thêm ("+w.length+")"),e("ul",{class:"ds"},w.map(the)));
-  if(D.guess.length)o.append(e("h2",null,"Đánh giá sơ bộ, chưa đọc nội dung ("+D.guess.length+")"),e("ul",{class:"ds"},D.guess.map(the)))}}
+  const q=D.guess.filter(v=>v.quick),n=q.filter(hop),g=D.guess.filter(v=>!v.quick);
+  if(n.length)o.append(e("h2",null,"Điểm nhanh, chưa kiểm chứng ("+n.length+")"),e("p",{class:"phu"},"AI xem lướt để cho điểm trước. Video nào được đọc hết và kiểm chứng xong sẽ chuyển lên bảng chính, điểm khi đó có thể khác."),e("ol",{class:"ds"},n.map(the)));
+  if(g.length)o.append(e("h2",null,"Đánh giá sơ bộ, chưa đọc nội dung ("+g.length+")"),e("ul",{class:"ds"},g.map(the)))}}
 function bieuDo(h,H){
  if(h.length<2)return e("p",{class:"phu"},"Mới có một lần cập nhật, chưa đủ để vẽ biểu đồ.");
  const W=480,C=190,L=34,P=14,T=14,B=26,t=h.map(x=>+new Date(x[0])),r=h.map(x=>x[1]),max=Math.max(5,...r),N="http://www.w3.org/2000/svg";
@@ -197,6 +204,7 @@ async function xem(i,day=true){
   v.rank!=null?e("div",{class:"md"},MOC.map(([m,t])=>e("div",null,t,bd(v.moves[m]),v.moves[m].score!=null?(v.moves[m].score>0?"+":"")+so(v.moves[m].score)+" điểm":""))):null,
   ...muc("Tóm tắt",e("p",null,v.summary)),...muc("Kiến thức quan trọng",gach(v.learn)),...muc("Nên xem vì",gach(v.watch)),...muc("Không nên xem nếu",gach(v.skip)),
   ...muc("Tám tiêu chí",Object.keys(ten.weights).map(x=>e("div",{class:"tc"},e("span",null,ten.criteria[x]+" ("+Math.round(ten.weights[x]*100)+" %)"),e("b",null,so(v.criteria[x],0)),e("u",{"aria-hidden":"true"},e("i",{style:"width:"+Math.max(0,Math.min(100,v.criteria[x]))+"%"})),e("small",null,v.reasons[x])))),
+  ...(D.formula?muc("Cách tính điểm",e("p",null,ct()+" Chất lượng "+so(v.q)+", độ mới "+so(v.f)+", hợp chủ đề "+so(v.m)+(v.h!=null?", sức hút "+so(v.h):", chưa có số liệu sức hút nên phần này lấy theo chất lượng")+"."),luot(v.stats)?e("p",{class:"phu"},luot(v.stats)+", số của YouTube lúc "+luc(v.stats.at)):null):[]),
   ...muc("Điểm phạt",v.penalties.length?gach(v.penalties.map(x=>(ten.penalties[x.code]||x.code)+": trừ "+so(x.points,0)+" điểm. "+(x.why||""))):e("p",null,"Không bị trừ.")),
   ...muc("Kết quả kiểm tra ngược",e("div",{class:"bang"},e("table",null,e("tr",null,e("th",null,"Lượt chấm"),e("th",null,"Điểm"),e("th",null,"Giấu tên kênh")),k.rounds.map((x,n)=>e("tr",null,e("td",null,"Lượt "+(n+1)),e("td",null,so(x.q)),e("td",null,x.blind?"có":"không"))))),
    e("p",{style:"margin-top:8px"},"Các lượt lệch nhau "+so(k.spread)+" điểm, "+(k.how==="median"?"quá 10 nên chấm thêm lượt ba và lấy lượt ở giữa.":"nên lấy trung bình.")),gach(k.notes),k.against?e("p",{style:"margin-top:8px"},"Phản biện: "+k.against):null,(k.pairs||[]).length?gach(k.pairs.map(x=>"So với “"+x.title+"”: "+x.why)):null),

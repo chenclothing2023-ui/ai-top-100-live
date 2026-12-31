@@ -1,6 +1,7 @@
 """Gọi Gemini bằng cổng chính thức: đọc video YouTube công khai và trả lời theo khuôn JSON. Có hạn mức mỗi ngày, đợi khi quá nhanh, đổi mô hình khi hết lượt."""
 import json
 import re
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from .net import Lost, Refused
 
@@ -27,7 +28,7 @@ def choose(names):
 class Gemini:
     def __init__(self, net, store, key, day, calls=20, daily=450, video_daily=7 * 3600, video_run=2400, log=print, api=API, gap=4.5, tpm=200_000):
         self.net, self.store, self.key, self.day, self.calls, self.daily, self.video_daily, self.video_run = net, store, key, day, calls, daily, video_daily, video_run
-        self.log, self.clock, self.api, self.gap, self.tpm = log, net.clock, api, gap, tpm; self.made = 0; self.video = 0; self.tokens = []; self.last = -1e9; self.models = None; self.off = {} # mô hình đang treo nghỉ hết lượt này, mô hình báo quá tải nghỉ vài phút
+        self.log, self.clock, self.api, self.gap, self.tpm = log, net.clock, api, gap, tpm; self.made = 0; self.video = 0; self.tokens = {}; self.last = {}; self.models = None; self.off = {} # mô hình đang treo nghỉ hết lượt này, mô hình báo quá tải nghỉ vài phút
 
     def _h(self): return {"x-goog-api-key": self.key}
 
@@ -46,14 +47,64 @@ class Gemini:
 
     def left(self): return int(max(0, min(self.video_run - self.video, self.video_daily - self.store.used(self.day, "video"))))
 
-    def _pace(self, need):
-        """Giữ dưới hạn mức mỗi phút: cách nhau vài giây, và không quá số token cho phép trong 60 giây."""
+    def _pace(self, m, need):
+        """Giữ dưới hạn mức mỗi phút của từng mô hình: cách nhau vài giây, và không quá số token cho phép trong 60 giây."""
         while True:
-            t = self.clock(); self.tokens = [(a, n) for a, n in self.tokens if t - a < 60]
-            wait = max(self.gap - (t - self.last), 0)
-            if self.tokens and sum(n for _, n in self.tokens) + need > self.tpm: wait = max(wait, 60 - (t - self.tokens[0][0]) + .5)
-            if wait <= 0: return
+            t = self.clock(); k = self.tokens[m] = [(a, n) for a, n in self.tokens.get(m, []) if t - a < 60]; wait = max(self.gap - (t - self.last.get(m, -1e9)), 0)
+            if k and sum(n for _, n in k) + need > self.tpm: wait = max(wait, 60 - (t - k[0][0]) + .5)
+            if wait <= 0: self.last[m] = t; return
             self.net.sleep(wait)
+
+    def _body(self, prompt, schema, clips=(), think="low"):
+        """clips: [(lời dẫn, mã, từ giây, tới giây)]"""
+        parts = []
+        for say, i, a, b in clips: parts += ([{"text": say}] if say else []) + [{"fileData": {"fileUri": f"https://www.youtube.com/watch?v={i}"}, "videoMetadata": {"startOffset": f"{a}s", "endOffset": f"{b}s", "fps": .1}}]
+        return {"contents": [{"role": "user", "parts": parts + [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": schema, "maxOutputTokens": 16000, "thinkingConfig": {"thinkingLevel": think}, **({"mediaResolution": "MEDIA_RESOLUTION_LOW"} if clips else {})}}
+
+    def _read(self, b, schema, viet):
+        """Lấy câu trả lời ra và kiểm tra theo khuôn."""
+        c = (b.get("candidates") or [{}])[0]; t = "".join(p.get("text", "") for p in (c.get("content") or {}).get("parts", []) if not p.get("thought"))
+        if not t and ((b.get("promptFeedback") or {}).get("blockReason") or c.get("finishReason") in ("SAFETY", "PROHIBITED_CONTENT", "RECITATION", "BLOCKLIST")): raise Blocked(str(c.get("finishReason") or b.get("promptFeedback")))
+        d = json.loads(t); check(d, schema)
+        if viet and not accented(d): raise ValueError("tiếng Việt không dấu")
+        return d
+
+    def many(self, jobs, now, workers=8):
+        """
+        Hỏi nhiều câu cùng lúc, chia đều cho các mô hình nhẹ vì mỗi mô hình có hạn mức mỗi phút riêng. jobs: [(lời hỏi, khuôn, clips)].
+        Trả về [(dữ liệu, mô hình)] đúng thứ tự; câu nào không xong thì là (None, lý do). Kho dữ liệu chỉ được đụng tới ở luồng chính.
+        """
+        out = [(None, "chưa hỏi")] * len(jobs); todo = [(i, 0, ()) for i in range(len(jobs))]; going = {}; rested = 0
+        with ThreadPoolExecutor(workers) as pool:
+            while todo or going:
+                while todo and len(going) < workers:
+                    i, n, bad = todo.pop(0); prompt, schema, clips = jobs[i]; sec = sum(b - a for _, _, a, b in clips); names = self.pick("read", now); names = [m for m in names if "lite" in m] or names; names = [m for m in names if m not in bad] or names
+                    back = min((t for t in self.off.values() if t != float("inf")), default=None)
+                    if not names and back is not None and rested < 180: # mọi mô hình cùng quá tải: thu các câu đang chờ, rồi nghỉ một lát chứ không bỏ cả lô
+                        todo.insert(0, (i, n, bad))
+                        if going: break
+                        nap = max(1, back - self.clock()); rested += nap; self.net.sleep(nap); continue
+                    if not names: out[i] = (None, "mọi mô hình đều đang quá tải hoặc hết lượt"); continue
+                    if self.store.used(self.day, "ai") >= self.daily or self.store.used(self.day, "video") + sec > self.video_daily: out[i] = (None, "đã dùng hết phần AI của hôm nay"); continue
+                    m = min(names, key=lambda m: (self.last.get(m, -1e9), names.index(m))); need = int(len(prompt) / 3.2 + sec * 45) + 1500; self._pace(m, need); self.tokens[m].append((self.clock(), need)); self.store.use(self.day, "ai")
+                    if sec and n == 0: self.store.use(self.day, "video", sec)
+                    going[pool.submit(self.net.json, self.api + f"models/{m}:generateContent", body=self._body(prompt, schema, clips), headers=self._h(), timeout=100, tries=1)] = (i, n + 1, bad, m, need)
+                if not going: break
+                for f in wait(going, return_when=FIRST_COMPLETED)[0]:
+                    i, n, bad, m, need = going.pop(f); why = ""
+                    try: _, _, b = f.result(); self.store.use(self.day, "token", (b.get("usageMetadata") or {}).get("totalTokenCount", need)); out[i] = (self._read(b, jobs[i][1], True), m); continue
+                    except Lost as e: self.off[m] = float("inf"); why = f"không trả lời: {e}"
+                    except Refused as e:
+                        why = f"{e}"[:200]
+                        if e.code == 429 and ("PerDay" in e.body or "per day" in e.body.lower()) and not jobs[i][2]: self.store.use(self.day, "het:" + m)
+                        elif e.code == 429: w = re.search(r'"retryDelay":\s*"(\d+(?:\.\d+)?)s"', e.body); self.off[m] = self.clock() + min(65, float(w[1]) + 1 if w else 20)
+                        elif e.code == 404: self.store.use(self.day, "het:" + m)
+                        elif e.code >= 500: self.off[m] = self.clock() + 150
+                        else: out[i] = (None, why); continue # hỏi lại cũng vậy: video trong lô không mở được, hoặc khoá hỏng
+                    except (Blocked, ValueError, KeyError) as e: why = f"trả lời không dùng được: {e}"[:200]
+                    out[i] = (None, why)
+                    if n < 3: todo.append((i, n, (*bad, m)))
+        return out
 
     def ask(self, role, prompt, schema, now, video=None, think="low", skip=(), viet=False):
         """
@@ -62,15 +113,13 @@ class Gemini:
         """
         sec = video[2] - video[1] if video else 0
         if not self.room(sec): raise NoBudget("đã dùng hết phần AI của lượt này")
-        need = int(len(prompt) / 3.2 + sec * 45) + 1500; parts = [{"text": prompt}]
-        if video: parts.insert(0, {"fileData": {"fileUri": f"https://www.youtube.com/watch?v={video[0]}"}, "videoMetadata": {"startOffset": f"{video[1]}s", "endOffset": f"{video[2]}s", "fps": .1}})
-        body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": schema, "maxOutputTokens": 16000, "thinkingConfig": {"thinkingLevel": think}, **({"mediaResolution": "MEDIA_RESOLUTION_LOW"} if video else {})}}
+        need = int(len(prompt) / 3.2 + sec * 45) + 1500; body = self._body(prompt, schema, [("", *video)] if video else (), think)
         models = self.pick(role, now); models = [m for m in models if m not in skip] or models
         if not models: raise Lost("mọi mô hình đều đang quá tải") if self.off else NoBudget("mọi mô hình đều đã hết lượt hôm nay")
         odd = 0; lost = None
         for m in models:
             for turn in range(3):
-                self._pace(need); self.last = began = self.clock(); self.made += 1; self.store.use(self.day, "ai")
+                self._pace(m, need); began = self.clock(); self.made += 1; self.store.use(self.day, "ai")
                 try: _, _, b = self.net.json(self.api + f"models/{m}:generateContent", body=body, headers=self._h(), timeout=290 if video else 100, tries=1)
                 except Lost as e: self.off[m] = float("inf"); lost = e; self.log(f"{m} không trả lời sau {self.clock() - began:.0f} giây ({e}), chuyển sang mô hình khác"); break
                 except Refused as e:
@@ -83,12 +132,9 @@ class Gemini:
                     if e.code >= 500: self.off[m] = self.clock() + 150; lost = Lost(str(e)); self.log(f"{m} đang quá tải (HTTP {e.code}), chuyển sang mô hình khác"); break
                     raise
                 if sec and turn == 0: self.video += sec; self.store.use(self.day, "video", sec)
-                n = (b.get("usageMetadata") or {}).get("totalTokenCount", need); self.tokens.append((self.clock(), n)); self.store.use(self.day, "token", n)
-                c = (b.get("candidates") or [{}])[0]; t = "".join(p.get("text", "") for p in (c.get("content") or {}).get("parts", []) if not p.get("thought"))
-                if not t and ((b.get("promptFeedback") or {}).get("blockReason") or c.get("finishReason") in ("SAFETY", "PROHIBITED_CONTENT", "RECITATION", "BLOCKLIST")): raise Blocked(str(c.get("finishReason") or b.get("promptFeedback")))
+                n = (b.get("usageMetadata") or {}).get("totalTokenCount", need); self.tokens[m].append((self.clock(), n)); self.store.use(self.day, "token", n)
                 try:
-                    d = json.loads(t); check(d, schema)
-                    if viet and not accented(d): raise ValueError("tiếng Việt không dấu")
+                    d = self._read(b, schema, viet)
                     self.log(f"  {'đọc ' + video[0] if video else 'hỏi'}: {m}, {self.clock() - began:.0f} giây, {n} token"); return d, m
                 except (ValueError, KeyError) as e: self.log(f"{m} trả lời sai khuôn: {e}"); odd += 1
                 if odd >= 3: raise Confused("AI trả lời sai khuôn 3 lần")

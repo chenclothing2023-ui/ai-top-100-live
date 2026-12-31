@@ -49,13 +49,17 @@ class World(Net):
         if what == "playlistItems":
             ch = "Kênh A" if p["playlistId"].endswith("a" * 22) else "Kênh B"; return {"etag": "e", "items": [{"contentDetails": {"videoId": i, "videoPublishedAt": v["published"]}} for i, v in self.videos.items() if v["channel"] == ch]}
         if what == "search": return {"etag": "s", "items": [{"id": {"videoId": i}} for i, v in self.videos.items() if v["channel"] not in ("Kênh A", "Kênh B")]}
-        def item(i, v): h, m, s = v["seconds"] // 3600, v["seconds"] % 3600 // 60, v["seconds"] % 60; return {"id": i, "snippet": {"title": v["title"], "channelTitle": v["channel"], "channelId": "UCx", "publishedAt": v["published"], "defaultAudioLanguage": v["lang"], "description": v["descr"], "liveBroadcastContent": v["live"], "thumbnails": {"medium": {"url": f"https://i.ytimg.com/vi/{i}/mqdefault.jpg"}}}, "contentDetails": {"duration": f"PT{h}H{m}M{s}S"}, "status": {"privacyStatus": v["privacy"], "embeddable": v["embed"], "uploadStatus": "processed"}}
+        def item(i, v): h, m, s = v["seconds"] // 3600, v["seconds"] % 3600 // 60, v["seconds"] % 60; return {"id": i, "snippet": {"title": v["title"], "channelTitle": v["channel"], "channelId": "UCx", "publishedAt": v["published"], "defaultAudioLanguage": v["lang"], "description": v["descr"], "liveBroadcastContent": v["live"], "thumbnails": {"medium": {"url": f"https://i.ytimg.com/vi/{i}/mqdefault.jpg"}}}, "contentDetails": {"duration": f"PT{h}H{m}M{s}S"}, "status": {"privacyStatus": v["privacy"], "embeddable": v["embed"], "uploadStatus": "processed"}, "statistics": {k: str(v[a]) for k, a in (("viewCount", "views"), ("commentCount", "comments")) if v.get(a) is not None}, **({"liveStreamingDetails": {"concurrentViewers": str(v["watching"])}} if v.get("watching") else {})}
         return {"items": [item(i, self.videos[i]) for i in p["id"].split(",") if i in self.videos and self.videos[i]["privacy"] == "public"]}
 
     def of(self, t, k, other): return (self.by_title(t) or {}).get(k, other)
     def by_title(self, t): return next((v | {"id": i} for i, v in self.videos.items() if v["title"] in t), None)
     def gemini(self, url, body):
         parts = body["contents"][0]["parts"]; text = parts[-1]["text"]; keys = set(body["generationConfig"]["responseJsonSchema"]["properties"])
+        if "This is a first, quick score." in text: # chấm nhanh
+            seen = [p["fileData"]["fileUri"][-11:] for p in parts if "fileData" in p]; self.clips = max(getattr(self, "clips", 0), len(seen)); out = []
+            for n, t in re.findall(r"(?m)^Video (\d+): <<<(.*?)>>>", text): v = self.by_title(t); out.append({"n": int(n), "about_ai": "cooking" not in t, "shelf": v.get("shelf", "slow"), "format": v.get("format", "lecture"), "topics": ["agents"], "companies": ["OpenAI"], "people": [], "criteria": {k: v.get("glance", 60) for k in "AKINUETO"}, "headline": "Có vẻ đáng xem vì chủ đề rõ ràng"})
+            return {"videos": out}
         if "fileData" in parts[0]:
             i = parts[0]["fileData"]["fileUri"][-11:]; v = self.videos[i]; pts = v["points"] or [f"Point {k} of {i}: mechanism alpha{i} beta{k}{i} gamma{k}{i}" for k in range(8)]
             return {"lang": "en", "format": v.get("format", "lecture"), "shelf": v.get("shelf", "slow"), "topics": v.get("topics", ["agents"]), "companies": ["OpenAI"], "people": ["Sam Altman"], "guests": v.get("guests", []), "repos": v.get("repos", []), "points": [{"t": 5, "text": x} for x in pts],

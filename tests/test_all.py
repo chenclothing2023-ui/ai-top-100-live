@@ -246,6 +246,59 @@ class Quotes(unittest.TestCase):
         for bad in ("", "own context", "Prices start at 6 dollars", "A subagent shares the context window of the parent agent and costs less than expected", "Prices start at 5", "gent runs in its own context window"): self.assertEqual(q(bad), "" if bad != "Prices start at 5" else bad, bad)
 
 
+POP = {"weight": .1, "views": .5, "comments": .25, "live": .25}
+FAST = {**CFG, "popularity": POP, "quick": {"clips": 2, "seconds": 45, "batch": 5, "per_run": 100, "per_hour": 10, "minutes_per_day": 160}, "live": ["AI"]}
+
+
+class Popularity(unittest.TestCase):
+    """Lượt xem, lượt xem trực tiếp, bình luận trong công thức điểm."""
+    def h(self, days=10, **k): return S.popularity(k, NOW - timedelta(days=days), NOW, POP)
+    def test_numbers(self):
+        self.assertIsNone(S.popularity(None, NOW, NOW, POP)); self.assertIsNone(self.h(views=None, comments=5)); self.assertEqual(self.h(views=0, comments=0), 0); self.assertEqual(self.h(views=10 ** 8, comments=10 ** 6, live=10 ** 7), 100)
+        a = self.h(views=10_000, comments=100); self.assertGreater(self.h(views=100_000, comments=100), a); self.assertGreater(self.h(views=10_000, comments=1000), a); self.assertGreater(self.h(days=1, views=10_000, comments=100), a, "cùng lượt xem mà mới đăng thì đang hút hơn")
+        self.assertAlmostEqual(self.h(views=50_000), self.h(views=50_000, live=0), msg="không phát trực tiếp thì không bị trừ"); self.assertGreater(self.h(views=1000, live=50_000), self.h(views=1000)); self.assertEqual(S.popularity({"views": 5}, NOW, NOW, {}), None)
+    def test_formula(self):
+        self.assertAlmostEqual(S.rank_score(80, 50, 60, 5, 40, .1), 56 + 5 + 6 + 4 - 5); self.assertAlmostEqual(S.rank_score(80, 50, 60, 5, None, .1), S.rank_score(80, 50, 60, 5), msg="không có số liệu thì không lợi không thiệt")
+        self.assertLessEqual(S.rank_score(60, 50, 50, 0, 100, .1) - S.rank_score(60, 50, 50, 0, 0, .1), 10.0001, "độ nổi tiếng không bao giờ kéo điểm quá 10")
+    def test_board_shows_raw_numbers_and_the_factor(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World([vid(1, views=2_000_000, comments=9000), vid(2, views=50, comments=0), vid(3)]); self.assertEqual(update(d, {**FAST, "quick": None}, w, KEYS, NOW, lambda s: None), "ok"); b = json.load(open(os.path.join(d, "bang.json"), encoding="utf8")); v = {x["id"][-1]: x for x in b["videos"]}
+            self.assertEqual([x["id"][-1] for x in b["videos"]], ["1", "3", "2"]); self.assertEqual({k: v["1"]["stats"][k] for k in ("views", "comments", "live")}, {"views": 2_000_000, "comments": 9000, "live": None}); self.assertIsNone(v["3"]["h"]); self.assertEqual(b["formula"], {"q": .7, "f": .1, "m": .1, "h": .1})
+            for x in v.values(): h = x["q"] if x["h"] is None else x["h"]; self.assertAlmostEqual(x["score"], .7 * x["q"] + .1 * x["f"] + .1 * x["m"] + .1 * h - x["penalty"], 1)
+            self.assertEqual(v["1"]["q"], v["2"]["q"], "chất lượng không đổi theo lượt xem"); w.videos["vid00000002"]["views"] = 900_000; update(d, {**FAST, "quick": None}, w, KEYS, NOW + timedelta(hours=1), lambda s: None); b = json.load(open(os.path.join(d, "bang.json"), encoding="utf8")); self.assertEqual({x["id"][-1]: x for x in b["videos"]}["2"]["stats"]["views"], 900_000, "mỗi giờ lấy lại số mới")
+    def test_live_is_measured_while_on_air_then_judged(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = {**FAST, "quick": None}; w = World([vid(1, live="live", seconds=0, watching=4000, views=100), vid(2, live="live", seconds=0, watching=9, age=0)]); go = lambda h: update(d, c, w, KEYS, NOW + timedelta(hours=h), lambda s: None); st = lambda: Store(os.path.join(d, "kho.db"))
+            go(0); s = st(); self.assertEqual((s.video("vid00000001")["state"], s.stats()["vid00000001"]["live"]), ("live", 4000)); s.close(); w.videos["vid00000001"]["watching"] = 7000; go(1); w.videos["vid00000001"]["watching"] = 3000; go(2); s = st(); self.assertEqual(s.stats()["vid00000001"]["live"], 7000, "giữ mức cao nhất"); s.close()
+            w.videos["vid00000001"].update(live="none", watching=None, seconds=900, views=60_000); go(3); b = json.load(open(os.path.join(d, "bang.json"), encoding="utf8")); self.assertEqual([(x["id"], x["stats"]["live"], x["stats"]["views"]) for x in b["videos"]], [("vid00000001", 7000, 60_000)]); go(80); s = st(); self.assertEqual(s.video("vid00000002")["state"], "skip", "phát liên tục nhiều ngày thì thôi"); s.close()
+
+
+class Quick(unittest.TestCase):
+    """Chấm nhanh: 100 video có điểm trong vài phút."""
+    def go(self, d, w, hours=0, cfg=FAST, lines=None): return update(d, cfg, w, KEYS, NOW + timedelta(hours=hours), (lines if lines is not None else []).append)
+    def board(self, d): return json.load(open(os.path.join(d, "bang.json"), encoding="utf8"))
+    def test_hundred_in_minutes(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World([vid(n, glance=40 + n % 50, seconds=1800, views=1000 * n) for n in range(1, 401)]); lines = []; self.assertEqual(self.go(d, w, lines=lines), "ok"); b = self.board(d); g = b["guess"]; q = [x for x in g if x["quick"]]
+            self.assertEqual((len(q), b["counts"]["quick"], len(b["videos"])), (100, 100, 0), "điểm nhanh không đưa video vào bảng chính"); self.assertEqual([x["score"] for x in q], sorted((x["score"] for x in q), reverse=True)); self.assertTrue(all(x["tier"] in "SABCDF" and x["watched"] == 90 and x["stats"]["views"] for x in q))
+            self.assertLessEqual(w.clips, 10, "mỗi câu tối đa mười đoạn video"); self.assertLessEqual(w.t, 300, "cả lượt dưới năm phút tính theo hạn mức mỗi phút"); self.assertTrue(any("Chấm nhanh 100 trong 100" in x for x in lines), lines)
+            self.go(d, w, 1); b = self.board(d); self.assertGreater(len(b["videos"]) + len(b["wait"]), 8, "lượt sau đọc kỹ như thường"); s = Store(os.path.join(d, "kho.db")); self.assertEqual(len(s.quicks()), 110, "sau đó mỗi giờ chỉ chấm nhanh thêm mười video"); s.close(); self.assertTrue(all(v["id"] not in {x["id"] for x in b["guess"]} for v in b["videos"]))
+    def test_clips_refused_then_text_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World([vid(n) for n in range(1, 13)]); w.hook = lambda u, p, b, h: Refused(400, "cannot open video") if b and "clip 1" in json.dumps(b) else Lost("treo") if b and "fileData" in json.dumps(b) else None; self.go(d, w); g = self.board(d)["guess"]; self.assertEqual(sum(x["quick"] for x in g), 12); self.assertTrue(all(x["watched"] == 0 for x in g), "chưa xem đoạn nào thì phải nói là chưa xem")
+    def test_minutes_a_day(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = {**FAST, "quick": {**FAST["quick"], "minutes_per_day": 15}}; w = World([vid(n, seconds=1800) for n in range(1, 31)]); self.go(d, w, cfg=c); s = Store(os.path.join(d, "kho.db")); self.assertEqual(sorted(x["seconds"] for x in s.quicks().values()), [0] * 20 + [90] * 10); self.assertEqual(s.used("2026-12-31", "luot"), 900); s.close()
+    def test_many_spreads_over_models_and_survives_overload(self):
+        with tempfile.TemporaryDirectory() as d:
+            form = {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]}; ok = lambda b: (200, {}, json.dumps({"candidates": [{"content": {"parts": [{"text": json.dumps({"x": b["contents"][0]["parts"][-1]["text"]})}]}}]})); s = Store(os.path.join(d, "kho.db"))
+            w = World([]); used = []; w.hook = lambda u, p, b, h: (used.append(u.split("/")[-1].split(":")[0]), ok(b))[1] if b else None; g = Gemini(w, s, "k", "2026-12-31", log=lambda x: None); g.models = {"read": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"]}; r = g.many([(f"câu {n}", form, []) for n in range(20)], NOW); self.assertEqual([x["x"] for x, _ in r], [f"câu {n}" for n in range(20)]); self.assertEqual(len(set(used)), 2); self.assertTrue(all("lite" in m for m in used)); self.assertLess(w.t, 20 * 4.5 * .6)
+            w.t += 100; w.hook = lambda u, p, b, h: Refused(503, "busy") if "3.5-flash-lite:" in u else ok(b) if b else None; r = g.many([(f"câu {n}", form, []) for n in range(6)], NOW); self.assertTrue(all(x for x, _ in r)); state = {"n": 0}
+            def busy(u, p, b, h):
+                if b: state["n"] += 1; return Refused(503, "busy") if state["n"] <= 2 else ok(b)
+            w.t += 1000; w.hook = busy; r = g.many([("câu", form, [])] * 3, NOW); self.assertTrue(all(x for x, _ in r), "cả hai cùng quá tải thì nghỉ rồi hỏi lại"); w.hook = lambda u, p, b, h: Refused(400, "bad") if b else None; self.assertEqual([x for x, _ in g.many([("câu", form, [])], NOW)], [None]); s.close()
+
+
 class SlowModels(unittest.TestCase):
     """Những gì đã gặp ở lượt chạy thật đầu tiên: mô hình chính treo, lần đọc bỏ trống phần cần kiểm chứng, hàng nghìn video dồn lại."""
     def go(self, d, w, hours=0, lines=None): return update(d, CFG, w, KEYS, NOW + timedelta(hours=hours), (lines if lines is not None else []).append)
@@ -277,10 +330,10 @@ class SlowModels(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d: w = World([vid(1, seconds=800)]); self.go(d, w); b = next(b for _, _, b, _ in w.log if b and "fileData" in json.dumps(b)); self.assertEqual(b["generationConfig"]["responseJsonSchema"]["properties"]["points"]["minItems"], 8)
     def test_backlog(self):
         with tempfile.TemporaryDirectory() as d:
-            w = World([vid(n) for n in range(1, 251)]); f = lambda: sum("videos" in b["generationConfig"]["responseJsonSchema"]["properties"] for _, _, b, _ in w.log if b); self.go(d, w); self.assertEqual(f(), CFG["triage_batches"] * 3)
+            w = World([vid(n) for n in range(1, 251)]); f = lambda: sum("videos" in b["generationConfig"]["responseJsonSchema"]["properties"] for _, _, b, _ in w.log if b); self.go(d, w); self.assertEqual(f(), 9, "250 video, mỗi câu 30 video, hỏi hết trong một lượt"); w.videos.update([vid(n) for n in range(300, 500)]); self.go(d, w, 1); self.assertEqual(f(), 9 + CFG["triage_batches"])
     def test_teasers_wait(self):
         with tempfile.TemporaryDirectory() as d:
-            c = {**CFG, "min_seconds": 60}; w = World([vid(1, seconds=90), vid(2, seconds=600), vid(3, seconds=90, format="tips")]); w.hook = lambda u, p, b, h: Lost("treo") if b and "fileData" in json.dumps(b) else None; update(d, c, w, KEYS, NOW, lambda s: None); s = Store(os.path.join(d, "kho.db")); p = [s.video(f"vid0000000{n}")["priority"] for n in (1, 2, 3)]; s.close(); self.assertEqual((p[1] - p[0], p[1] - p[2]), (15, 0))
+            c = {**CFG, "min_seconds": 60}; w = World([vid(1, seconds=90), vid(2, seconds=600), vid(3, seconds=90, format="tips")]); w.hook = lambda u, p, b, h: Lost("treo") if b and "fileData" in json.dumps(b) else None; update(d, c, w, KEYS, NOW, lambda s: None); s = Store(os.path.join(d, "kho.db")); p = [s.video(f"vid0000000{n}")["priority"] for n in (1, 2, 3)]; s.close(); self.assertAlmostEqual(p[1] - p[0], 15 - .15 * 8.5, 1); self.assertAlmostEqual(p[2] - p[1], .15 * 8.5, 1, "cùng mức đáng đọc thì video ngắn được đọc trước")
 
 
 class Hourly(unittest.TestCase):
