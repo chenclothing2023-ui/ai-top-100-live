@@ -17,12 +17,12 @@ from .hours import portion
 from .net import hide
 from .publish import write
 
-PROFILE_ASK = J.DATA + """You write compact factual profiles of YouTube videos about artificial intelligence. A referee will later compare videos using only your profiles, without seeing the videos. For every video you get title, length, date, description and a few short clips, each announced as "Video n, clip c".
-Write in plain English, dense and concrete: names, numbers, methods. No praise, no filler. Use only what the clips, title and description really contain; never add facts from your own knowledge. The whole profile of one video should be 220 to 380 words.
-- english: the main spoken language in the clips is English. about_ai: the video is mainly about artificial intelligence. reused: clearly a re-upload or a compilation of other people's footage without added value.
+PROFILE_ASK = J.DATA + """You write compact factual profiles of YouTube videos about artificial intelligence. A referee will later compare videos using only your profiles, without seeing the videos. For every video you get title, length, date, description and either a few short clips, each announced as "Video n, clip c", or notes that earlier viewers wrote about clips they watched, each marked "clip c".
+Write in plain English, dense and concrete: names, numbers, methods. No praise, no filler. Use only what the clips or notes, title and description really contain; never add facts from your own knowledge. The whole profile of one video should be 220 to 380 words.
+- english: the main spoken language of the video is English (without clips, judge by title and description). about_ai: the video is mainly about artificial intelligence. reused: clearly a re-upload or a compilation of other people's footage without added value.
 - topic: at most 15 words.
 - claims: 2 to 4 main points the video makes, each at most 30 words.
-- evidence: 3 to 6 concrete things seen or heard in the clips that support or weaken the claims, each with its clip number c, at most 30 words. kind: demo (shown working), data (numbers, benchmarks), source (paper, document, named expert), reasoning (mechanism explained), assertion (only stated).
+- evidence: 3 to 6 concrete things seen or heard in the clips that support or weaken the claims, each with its clip number c, at most 30 words. What only the title or description says is no evidence. kind: demo (shown working), data (numbers, benchmarks), source (paper, document, named expert), reasoning (mechanism explained), assertion (only stated).
 - novel: what goes beyond common knowledge at its date, at most 30 words; "nothing notable" if so.
 - value: what a viewer can do or decide with it, at most 30 words.
 - limits: weaknesses, unverified or doubtful claims, sponsorship, padding, at most 35 words.
@@ -121,7 +121,9 @@ class Arena:
         if need <= 0: # kho đã đủ: chỉ thêm vài video có tiềm năng hơn mức giữa của kho
             mid = sorted(self.hope(r["id"]) for r in self.pool()); mid = mid[len(mid) // 2] if mid else 0; want = [x for x in want if x[0] >= mid]; need = c["fresh"]
         calls = self.room("profile"); film = int(self.ai.video_daily * self.film()); used = self.store.used(self.day, "video:profile"); left = min(self.ai.left(), portion(10 ** 6, film, used, self.now, 270, 2.5 if self.building() else 1.3), film - used); jobs, lot, got = [], [], 0
-        for _, i, v in want[:min(need, calls * c["batch"])]:
+        want = want[:need]; texts = [v for _, i, v in want if self.known(i) >= c["enough"]][:calls * c["texts"]]; done = {v["id"] for v in texts} # đã có đủ nhận xét của các lần xem trước thì dùng lại, khỏi xem thêm
+        for k in range(0, len(texts), c["texts"]): jobs.append([(v, sorted((x["a"], x["b"], x["note"].strip()) for x in self.seen(v["id"]))) for v in texts[k:k + c["texts"]]])
+        for _, i, v in [x for x in want if x[1] not in done][:max(0, calls - len(jobs)) * c["batch"]]:
             sec = min(c["seconds"], v["seconds"]); past = [(x["a"], x["b"]) for x in self.looks.get(i, []) if x["a"] is not None]; spots = []
             for k in range(max(1, min(c["clips"], v["seconds"] // max(1, sec)))):
                 s = J.place(v, k, sec, past + spots)
@@ -136,7 +138,7 @@ class Arena:
         for turn in range(2):
             if not jobs: break
             again = []
-            for lot, (r, m) in zip(jobs, self.ai.many([self.ask_profile(x) for x in jobs], self.now, tag="profile")):
+            for lot, (r, m) in zip(jobs, self.ai.many([self.ask_profile(x) for x in jobs], self.now, tag="profile", viet=("why",))):
                 if r is None:
                     if len(lot) > 1 and re.search(r"HTTP 40[03]|không dùng được", m): again += [[x] for x in lot] # một video lạ không được làm hỏng cả lô
                     elif re.search(r"HTTP 40[03]|không dùng được", m): self.fail(lot[0][0]["id"])
@@ -152,8 +154,14 @@ class Arena:
     def ask_profile(self, lot):
         text, clips = [], []
         for n, (v, spots) in enumerate(lot, 1):
-            text.append(f"Video {n}: <<<{v['title']}>>> ({v['seconds'] // 60} min {v['seconds'] % 60} s, {v['published'][:10]})\n<<<{J.brief(v)}>>>"); clips += [(f"Video {n}, clip {k} ({clock(a)} to {clock(b)}):", v["id"], a, b) for k, (a, b) in enumerate(spots, 1)]
+            text.append(f"Video {n}: <<<{v['title']}>>> ({v['seconds'] // 60} min {v['seconds'] % 60} s, {v['published'][:10]})\n<<<{J.brief(v)}>>>" + "".join(f"\nclip {k} ({clock(s[0])} to {clock(s[1])}): <<<{s[2]}>>>" for k, s in enumerate(spots, 1) if len(s) > 2))
+            if len(spots[0]) == 2: clips += [(f"Video {n}, clip {k} ({clock(a)} to {clock(b)}):", v["id"], a, b) for k, (a, b) in enumerate(spots, 1)]
         return PROFILE_ASK + "\n" + "\n\n".join(text), PROFILE, clips
+
+    def seen(self, i):
+        """Các đoạn mà lượt chấm nhanh đã thật sự xem, kèm nhận xét."""
+        return [x for x in self.looks.get(i, []) if x["a"] is not None and x["b"] and x["judge"] != "xem trọn" and x.get("note", "").strip()]
+    def known(self, i): return sum(x["b"] - x["a"] for x in self.seen(i))
 
     def fail(self, i): self.store.do("insert into profiles(video, state, tries, at) values(?, 'try', 1, ?) on conflict(video) do update set tries = tries + 1, at = excluded.at", i, self.now.isoformat())
 
@@ -161,10 +169,10 @@ class Arena:
         """Cất hồ sơ. Đoạn nào ở phút thứ mấy là do máy ghi, không phải AI nói. Nhận xét của các lượt chấm nhanh trước đây cũng được dùng lại làm bằng chứng."""
         now = self.now.isoformat(); bad = "không nói tiếng Anh" if not d["english"] else "không nói về AI" if not d["about_ai"] else "đăng lại nội dung của người khác" if d["reused"] else ""
         if bad: self.store.do("insert or replace into profiles(video, json, state, model, at) values(?, ?, 'out', ?, ?)", v["id"], json.dumps({"why": bad}, ensure_ascii=False), model, now); return 0
-        ev = [{"kind": e["kind"], "t": list(spots[e["c"] - 1]), "text": e["text"].strip()[:260]} for e in d["evidence"] if 1 <= e["c"] <= len(spots) and e["text"].strip()][:6]
+        ev = [{"kind": e["kind"], "t": list(spots[e["c"] - 1][:2]), "text": e["text"].strip()[:260]} for e in d["evidence"] if 1 <= e["c"] <= len(spots) and e["text"].strip()][:6]
         if not ev: self.fail(v["id"]); return 0
-        ev += [{"kind": "seen", "t": [x["a"], x["b"]], "text": x["note"].strip()[:260]} for x in self.looks.get(v["id"], []) if x["a"] is not None and x.get("note", "").strip()][:2]
-        p = {k: d[k].strip()[:320] for k in ("topic", "novel", "value", "limits", "why")} | {"claims": [x.strip()[:260] for x in d["claims"] if x.strip()][:4], "evidence": ev, "date": v["published"][:7], "minutes": max(1, round(v["seconds"] / 60))}; size = lambda: E.tokens(sheet(p, "A"))
+        if len(spots[0]) == 2: ev += [{"kind": "seen", "t": [x["a"], x["b"]], "text": x["note"].strip()[:260]} for x in self.seen(v["id"])][:2]
+        p = {k: d[k].strip()[:320] for k in ("topic", "novel", "value", "limits", "why")} | {"from": "clips" if len(spots[0]) == 2 else "notes", "watched": sum(s[1] - s[0] for s in spots) + (self.known(v["id"]) if len(spots[0]) == 2 else 0), "claims": [x.strip()[:260] for x in d["claims"] if x.strip()][:4], "evidence": ev, "date": v["published"][:7], "minutes": max(1, round(v["seconds"] / 60))}; size = lambda: E.tokens(sheet(p, "A"))
         while size() > self.c["profile"]["high"] and len(p["evidence"]) > 3: p["evidence"].pop() # quá dài thì bớt bằng chứng cuối, không cắt giữa câu
         self.store.do("insert or replace into profiles(video, json, state, tokens, model, at) values(?, ?, 'ok', ?, ?, ?)", v["id"], json.dumps(p, ensure_ascii=False), size(), model, now)
         self.store.do("insert or ignore into elo(video, elo, base, joined) values(?, ?, ?, ?)", v["id"], self.c["elo"], self.c["elo"], now); return 1
@@ -220,7 +228,7 @@ class Arena:
     def referee(self, lots, tag, turned=False, avoid=None, role="read"):
         """Hỏi trọng tài. Trả về {mã trận: (kết luận, mô hình)}; trận nào không có câu trả lời dùng được thì không có mặt."""
         out = {}; asked = sum(map(len, lots)); jobs = [(*self.ask(l, turned), tuple(sorted({avoid[m["id"]] for m in l if m["id"] in avoid})) if avoid else (), role) for l in lots]
-        for l, (r, model) in zip(lots, self.ai.many(jobs, self.now, tag=tag)):
+        for l, (r, model) in zip(lots, self.ai.many(jobs, self.now, tag=tag, viet=("reason",))):
             if r is None: self.why = model; asked -= len(l); continue
             by = {d["match_id"]: d for d in r["matches"]}
             for m in l:

@@ -17,7 +17,7 @@ DEFAULT = {
     "engagement": False,                                # True: đưa chỉ số tương tác vào điểm. Chỉ bật khi YouTube đã cho phép dùng số liệu vào việc này
     "time": {"floor": .6, "gain": .4, "days": 30}, "win": 10,
     "batch": {"min": 5, "start": 8, "max": 10, "tokens": 12000}, # số trận mỗi câu hỏi
-    "profile": {"clips": 3, "seconds": 30, "batch": 3, "low": 300, "high": 500, "fresh": 6},
+    "profile": {"clips": 3, "seconds": 30, "batch": 3, "low": 300, "high": 500, "fresh": 6, "enough": 90, "texts": 6}, # enough: AI đã xem từng này giây thì lập hồ sơ từ nhận xét cũ, sáu video một câu
     "budget": {"profile": .2, "match": .6, "check": .2}, "budget_build": {"profile": .45, "match": .4, "check": .15}, "calls_per_day": 500,
     "video_share": .3, "video_share_build": .65,        # phần thời lượng video miễn phí mỗi ngày dành cho đấu trường
     "recheck": {"near": 4, "edge": 10, "random": .07},  # chấm lại: cách ngưỡng thắng hoà không quá 4 điểm, trong 10 hạng quanh ngưỡng Top, và 7 % trận thường

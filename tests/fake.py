@@ -68,9 +68,9 @@ class World(Net):
             for p in parts:
                 if "text" in p and p is not parts[-1]: at = int(re.match(r"Video (\d+), clip", p["text"])[1])
                 if "fileData" in p: clips.setdefault(at, []).append(p["videoMetadata"]); self.films.append(p["fileData"]["fileUri"][-11:])
-            for n, t in re.findall(r"(?m)^Video (\d+): <<<(.*?)>>>", text):
-                v = self.by_title(t); k = len(clips[int(n)]); s = v.get("true", 50); w = f"subject{int(v['id'][3:])}"
-                out.append({"n": int(n), "english": v.get("spoken", "en") == "en", "about_ai": "gardening" not in t, "reused": v.get("reused", False), "topic": f"{w} shown", "claims": [f"{w} beats {w}x in {w}y", f"{w} costs {w}z"], "evidence": [] if v.get("empty") else [{"c": min(k, c), "kind": "data", "text": f"measures level {round(s * 10)} with {w} run {c}"} for c in (1, 2, 3)] + [{"c": 9, "kind": "demo", "text": "đoạn không có thật"}], "novel": f"{w} is new", "value": "usable", "limits": "one test", "why": f"Có số đo thật về chủ đề số {int(v['id'][3:])}"})
+            for n, t, rest in re.findall(r"(?ms)^Video (\d+): <<<(.*?)>>>(.*?)(?=^Video \d+: |\Z)", text):
+                v = self.by_title(t); k = len(clips.get(int(n), [])) or len(re.findall(r"(?m)^clip \d+ \(", rest)); s = v.get("true", 50); self.noted = getattr(self, "noted", []) + ([] if int(n) in clips else [v["id"]]); w = f"subject{int(v['id'][3:])}"
+                out.append({"n": int(n), "english": v.get("spoken", "en") == "en", "about_ai": "gardening" not in t, "reused": v.get("reused", False), "topic": f"{w} shown", "claims": [f"{w} beats {w}x in {w}y", f"{w} costs {w}z"], "evidence": [] if v.get("empty") else [{"c": min(k, c), "kind": "data", "text": f"measures level {round(s * 10)} with {w} run {c}, a long plain English sentence without any accented letters whatsoever"} for c in (1, 2, 3)] + [{"c": 9, "kind": "demo", "text": "đoạn không có thật"}], "novel": f"{w} is new", "value": "usable", "limits": "one test", "why": f"Có số đo thật về chủ đề số {int(v['id'][3:])}"})
             return {"videos": out}
         if "You are the referee" in text:
             out = []; r = random.Random(text); self.asked = getattr(self, "asked", []) + [text]; self.lots2 = getattr(self, "lots2", []) + [text.count("=== match_id")]

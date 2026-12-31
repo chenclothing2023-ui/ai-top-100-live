@@ -149,7 +149,7 @@
   "engagement": false,
   "time": {"floor": 0.6, "gain": 0.4, "days": 30},
   "batch": {"min": 5, "start": 8, "max": 10, "tokens": 12000},
-  "profile": {"clips": 3, "seconds": 30, "batch": 3, "low": 300, "high": 500, "fresh": 6},
+  "profile": {"clips": 3, "seconds": 30, "batch": 3, "low": 300, "high": 500, "fresh": 6, "enough": 90, "texts": 6},
   "budget": {"profile": 0.2, "match": 0.6, "check": 0.2},
   "budget_build": {"profile": 0.45, "match": 0.4, "check": 0.15},
   "calls_per_day": 500,

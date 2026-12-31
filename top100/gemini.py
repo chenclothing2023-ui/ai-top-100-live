@@ -85,19 +85,19 @@ class Gemini:
         for say, i, a, b in clips: parts += ([{"text": say}] if say else []) + [{"fileData": {"fileUri": f"https://www.youtube.com/watch?v={i}"}, "videoMetadata": {"startOffset": f"{a}s", "endOffset": f"{b}s", "fps": .1}}]
         return {"contents": [{"role": "user", "parts": parts + [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": schema, "maxOutputTokens": 16000, "thinkingConfig": {"thinkingLevel": think}, **({"mediaResolution": "MEDIA_RESOLUTION_LOW"} if clips else {})}}
 
-    def _read(self, b, schema, viet):
+    def _read(self, b, schema, viet=()):
         """Lấy câu trả lời ra và kiểm tra theo khuôn."""
         c = (b.get("candidates") or [{}])[0]; t = "".join(p.get("text", "") for p in (c.get("content") or {}).get("parts", []) if not p.get("thought"))
         if not t and ((b.get("promptFeedback") or {}).get("blockReason") or c.get("finishReason") in ("SAFETY", "PROHIBITED_CONTENT", "RECITATION", "BLOCKLIST")): raise Blocked(str(c.get("finishReason") or b.get("promptFeedback")))
         d = json.loads(t); check(d, schema)
-        if viet and not accented(d): raise ValueError("tiếng Việt không dấu")
+        if not accented(d, viet): raise ValueError("tiếng Việt không dấu")
         return d
 
-    def many(self, jobs, now, workers=8, tag="core"):
+    def many(self, jobs, now, workers=8, tag="core", viet=()):
         """
         Hỏi nhiều câu cùng lúc, chia đều cho các mô hình vì mỗi mô hình có hạn mức mỗi phút riêng.
         jobs: [(lời hỏi, khuôn, clips, các mô hình nên tránh, vai)]; hai mục cuối bỏ trống được. Vai "read": chỉ dùng mô hình nhẹ khi còn; "judge": ưu tiên mô hình tốt hơn.
-        tag: loại việc, để đếm riêng và giữ dưới mức trần self.caps[tag] của loại ấy. Trả về [(dữ liệu, mô hình)] đúng thứ tự; câu nào không xong thì là (None, lý do). Kho dữ liệu chỉ được đụng tới ở luồng chính.
+        viet: chỉ những mục này viết bằng tiếng Việt (trống là mọi mục), để kiểm tra dấu. tag: loại việc, để đếm riêng và giữ dưới mức trần self.caps[tag] của loại ấy. Trả về [(dữ liệu, mô hình)] đúng thứ tự; câu nào không xong thì là (None, lý do). Kho dữ liệu chỉ được đụng tới ở luồng chính.
         """
         jobs = [(*j, *((), "read")[len(j) - 3:]) for j in jobs]; out = [(None, "chưa hỏi")] * len(jobs); todo = [(i, 0, ()) for i in range(len(jobs))]; going = {}; rested = 0; odd = {}; tired = {}
         with ThreadPoolExecutor(workers) as pool:
@@ -120,7 +120,7 @@ class Gemini:
                 if not going: break
                 for f in wait(going, return_when=FIRST_COMPLETED)[0]:
                     i, n, bad, m, need = going.pop(f); why = ""
-                    try: _, _, b = f.result(); self._count(b.get("usageMetadata") or {}, need, tag); out[i] = (self._read(b, jobs[i][1], True), m); continue
+                    try: _, _, b = f.result(); self._count(b.get("usageMetadata") or {}, need, tag); out[i] = (self._read(b, jobs[i][1], viet), m); continue
                     except Lost as e: self.off[m] = float("inf"); why = f"không trả lời: {e}"
                     except Refused as e:
                         why = f"{e}"[:200]
@@ -143,8 +143,11 @@ class Gemini:
         for k, a in (("vào", "promptTokenCount"), ("ra", "candidatesTokenCount"), ("nghĩ", "thoughtsTokenCount")): self.spent[k] += u.get(a) or 0; self.by[tag]["ra" if k == "nghĩ" else k] += u.get(a) or 0
 
 
-def accented(d):
-    """Mô hình nhẹ có lúc viết tiếng Việt không dấu. Chữ Việt bình thường có khoảng một phần tư chữ cái mang dấu; dưới 6 % là bất thường. Câu trích nguyên văn (quote) thì để nguyên tiếng Anh."""
+def accented(d, only=()):
+    """Mô hình nhẹ có lúc viết tiếng Việt không dấu. Chữ Việt bình thường có khoảng một phần tư chữ cái mang dấu; dưới 6 % là bất thường. Câu trích nguyên văn (quote) thì để nguyên tiếng Anh. only: chỉ xét những mục này."""
+    if only:
+        def find(x): return [t for k, v in x.items() for t in ([v] if k in only and isinstance(v, str) else find(v))] if isinstance(x, dict) else [t for y in x for t in find(y)] if isinstance(x, list) else []
+        d = find(d)
     def walk(x): return [x] if isinstance(x, str) else [t for y in ([v for k, v in x.items() if k != "quote"] if isinstance(x, dict) else x) for t in walk(y)] if isinstance(x, (dict, list)) else []
     t = " ".join(x for x in walk(d) if " " in x and len(x) > 12); n = sum(c.isalpha() for c in t)
     return n < 60 or sum(c.isalpha() and ord(c) > 127 for c in t) >= .06 * n
