@@ -29,7 +29,7 @@ def read_form(sec):
     """Khuôn trả lời khi đọc video. Đoạn càng dài càng phải ghi nhiều ý, kẻo mô hình nhẹ viết qua loa và bỏ trống phần cần kiểm chứng."""
     n = 2 if sec < 180 else 4 if sec < 420 else 8 if sec < 1200 else 12
     return obj(lang=STR, format=enum(*FORMATS), shelf=enum(*S.HALF_LIFE), topics=arr(enum(*TOPICS)), companies=arr(STR), people=arr(STR), guests=arr(STR), repos=arr(STR), points=arr(obj(t=num(0, 10 ** 6), text=STR), n),
-               claims=arr(obj(t=num(0, 10 ** 6), claim=STR, type=enum("fact", "benchmark", "research", "demo", "insider", "opinion", "forecast"), cited=YES, weight=num(1, 5), query=STR), 1 if sec < 180 else 3), ads_seconds=num(0, 10 ** 5), speech=YES)
+               claims=arr(obj(t=num(0, 10 ** 6), claim=STR, type=enum("fact", "benchmark", "research", "demo", "insider", "opinion", "forecast"), cited=YES, weight=num(1, 5), query=STR), 1 if sec < 180 else 3 if sec < 420 else 4 if sec < 1200 else 5), ads_seconds=num(0, 10 ** 5), speech=YES)
 READ = read_form(0)
 READ_ASK = DATA + """Watch and listen to this part of a YouTube video about artificial intelligence and report only what is really in it.
 - lang: ISO 639-1 code of the main spoken language. speech: false if nobody speaks and there is no readable text.
@@ -38,15 +38,15 @@ READ_ASK = DATA + """Watch and listen to this part of a YouTube video about arti
 - guests: in an interview, podcast, debate, fireside chat or talk, the full names of the people who are interviewed or who speak, without the host. Only names that are said, shown or written in the video. Empty for every other kind of video.
 - repos: code repositories that the video uses or recommends, as owner/name exactly as shown on screen or said. Leave out a repository if you cannot read its owner and name.
 - points: the key points in English from beginning to end, about one for every minute, at most 25, each one full sentence with the concrete content (names, numbers, mechanisms), with t = second in the original video. Do not write "the video discusses".
-- claims: the 3 to 8 most important statements that could be right or wrong, in English, self-contained. Every explanation contains some: what a thing is, does, needs, costs or is limited by. Take them from what is said, never invent one. type demo = shown working on screen; insider = the speaker states a fact about their own company, work or life; opinion or forecast = the speaker's own view. cited = the video itself names or shows a checkable source or evidence for it. weight 5 = the video falls apart if it is false. query = 3 to 7 English search words to find independent evidence.
+- claims: the 4 to 8 most important statements that could be right or wrong, in English, self-contained. Every explanation contains some: what a thing is, does, needs, costs or is limited by. Take them from what is said, never invent one. type demo = shown working on screen; insider = the speaker states a fact about their own company, work or life; opinion or forecast = the speaker's own view. cited = the video itself names or shows a checkable source or evidence for it. Prefer statements that somebody else could check (what a product does, a date, a number, how a method works) to general advice. weight 5 = the video falls apart if it is false. query = 2 to 5 English search words that would find a page about it, names first; leave out filler such as tutorial, how, best.
 - ads_seconds: seconds of sponsor reads, self-promotion and begging for subscriptions.
 Never guess. If something is unclear, leave it out."""
 
 VERIFY = obj(results=arr(obj(n=num(1, 99), verdict=enum("supported", "contradicted", "outdated", "unclear"), material=YES, doc=num(0, 99), quote=STR, note=STR)))
 VERIFY_ASK = DATA + """You are a fact checker. For every claim decide what the numbered documents say about it. Use only the documents, not your memory.
-- supported / contradicted: a document clearly says so. outdated: it was right but a document shows that it has been replaced. unclear: anything else, including documents that are merely about the same topic.
-- A document written by the maker of the thing (company news, a GitHub README) can support what it is, what it contains, what was released and how it is used. It is not evidence that the thing is good, fast, safe, popular or better than others: such claims stay unclear unless somebody independent says so.
-- doc = number of the document (0 if unclear); quote = 5 to 25 words copied exactly from that document's title or text (empty if unclear). A quote that is not in the document voids your answer.
+- supported / contradicted: a document clearly says so, also in other words, also when it says it about one well-known product as an example of the general statement. outdated: it was right but a document shows that it has been replaced. unclear: anything else, including documents that are merely about the same topic.
+- A document written by the maker of the thing (company news, official documentation, a GitHub README) can support what it is, what it contains, what was released and how it is used. It is not evidence that the thing is good, fast, safe, popular or better than others: such claims stay unclear unless somebody independent says so.
+- doc = number of the document (0 if unclear); quote = 5 to 25 words copied exactly from that document's title or text (empty if unclear): the very words that prove the verdict, not a general sentence. A quote that is not in the document voids your answer.
 - material = true only if a viewer would be seriously misled about the main message of the video.
 - note: one short sentence in natural Vietnamese with full diacritics (tiếng Việt có đủ dấu)."""
 
@@ -115,10 +115,10 @@ def settle(claims, docs, results):
     """Kết luận của từng ý. Chỉ tính 'đúng' hay 'sai' khi câu trích có thật trong tài liệu; ý kiến và phần trình diễn được xếp loại riêng."""
     by, out = {r["n"]: r for r in results}, []
     for n, c in enumerate(claims, 1):
-        r = by.get(n, {}); d = next((d for d in docs if d["n"] == r.get("doc")), None); real = d is not None and quoted(r.get("quote", ""), d); v = r.get("verdict", "unclear") if real else "unclear"
+        r = by.get(n, {}); d = next((d for d in docs if d["n"] == r.get("doc")), None); real = quoted(r.get("quote", ""), d) if d else ""; v = r.get("verdict", "unclear") if real else "unclear"
         out.append({"claim": c["claim"], "t": c["t"], "type": c["type"], "cited": c["cited"], "weight": c["weight"], "outdated": v == "outdated", "material": v == "contradicted" and bool(r.get("material")),
             "verdict": "supported" if v in ("supported", "outdated") else v if v == "contradicted" else {"demo": "shown", "insider": "insider", "opinion": "firsthand", "forecast": "firsthand"}.get(c["type"], "unclear"),
-            "note": r.get("note", "")[:240] if real else "", "source": {k: d[k] for k in ("source", "title", "url", "date")} | {"quote": r["quote"][:300]} if real else None})
+            "note": r.get("note", "")[:240] if real else "", "source": {k: d[k] for k in ("source", "title", "url", "date")} | {"quote": real[:300]} if real else None})
     return out
 
 

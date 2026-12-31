@@ -133,6 +133,20 @@
   "Microsoft Research": "https://www.microsoft.com/en-us/research/feed/",
   "TechCrunch": "https://techcrunch.com/category/artificial-intelligence/feed/"
  },
+ "manuals": {
+  "Claude Code Docs": "https://code.claude.com/docs/llms.txt",
+  "Claude Platform Docs": "https://platform.claude.com/llms.txt",
+  "Anthropic": "https://www.anthropic.com/sitemap.xml",
+  "Gemini API Docs": "https://ai.google.dev/gemini-api/docs/llms.txt",
+  "OpenAI Developers": "https://developers.openai.com/llms.txt",
+  "MCP Docs": "https://modelcontextprotocol.io/llms.txt",
+  "Agent Skills": "https://agentskills.io/llms.txt",
+  "LangChain Docs": "https://docs.langchain.com/llms.txt",
+  "AI SDK Docs": "https://ai-sdk.dev/llms.txt",
+  "n8n Docs": "https://docs.n8n.io/llms.txt",
+  "Cursor Docs": "https://cursor.com/llms.txt",
+  "Ollama Docs": "https://docs.ollama.com/llms.txt"
+ },
  "limits": {
   "youtube_units_per_day": 9000,
   "youtube_searches_per_day": 60,

@@ -24,7 +24,7 @@ Trang web cho máy tính (không bắt buộc): Settings, Pages, Deploy from a b
 | Tìm | `top100/youtube.py` | Hỏi API chính thức của YouTube: các kênh trong `cau_hinh.json`, cộng hai câu tìm kiếm mỗi giờ: một câu theo chủ đề hoặc theo hướng dẫn, mẹo, skill, repo (luân phiên), một câu tìm phỏng vấn của một người nổi tiếng về AI (luân phiên). Cứ hai lần tìm video mới thì một lần tìm video cũ hơn |
 | Sàng lọc | `top100/run.py` `triage` | AI đoán theo tiêu đề và mô tả xem video nào đáng đọc trước. Đây chỉ là "đánh giá sơ bộ", không phải điểm |
 | Đọc và chấm | `top100/judge.py`, `top100/gemini.py` | Gemini xem video qua đường dẫn YouTube (cách Google cho phép), ghi lại nội dung và các tuyên bố kiểm chứng được. Chấm hai lần độc lập, lần hai giấu tên kênh và tên người, không thấy điểm lần một |
-| Đối chiếu | `top100/facts.py` | Tìm nguồn ngoài: Wikipedia, arXiv, OpenAlex, Hacker News, GDELT, blog của các hãng, README của repo trên GitHub. Trích dẫn phải có thật trong nguồn mới được tính |
+| Đối chiếu | `top100/facts.py` | Tìm nguồn ngoài: Wikipedia, arXiv, OpenAlex, Hacker News, GDELT, blog và tài liệu chính thức của các hãng (OpenAI, Anthropic, Google, MCP, LangChain, n8n…; có hỏi robots.txt trước), README của repo trên GitHub. Trích dẫn phải có thật trong nguồn mới được tính |
 | Tính điểm | `top100/scoring.py` | Công thức V2.0, không cần AI |
 | Xếp hạng | `top100/ranking.py`, `run.py` `rank` | Bỏ trùng, xử lý đồng điểm, tính biến động 1 giờ, 24 giờ, 7 ngày, 30 ngày |
 | Soát và đăng | `run.py` `sane`, `top100/publish.py`, `cong-cu/kho.sh` | Bảng có gì lạ thì không đăng, giữ bảng cũ |

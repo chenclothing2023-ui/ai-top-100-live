@@ -205,7 +205,7 @@ def update(data, cfg, net, keys, now, log, due=False, make=None):
         yt = YouTube(net, store, keys["youtube"], day, lim["youtube_units_per_day"], lim["youtube_searches_per_day"]); calls = portion(lim["ai_calls_per_run"], lim["ai_calls_per_day"], store.used(day, "ai"), now, 8); film = portion(lim["video_minutes_per_run"] * 60, lim["video_minutes_per_day"] * 60, store.used(day, "video"), now, 600)
         ai = Gemini(net, store, keys["gemini"], day, calls, lim["ai_calls_per_day"], lim["video_minutes_per_day"] * 60, film, say)
         if make: yt, ai = make(yt, ai)
-        r = Run(store, yt, ai, Facts(net, store, cfg["feeds"], now, say), cfg, now, say)
+        r = Run(store, yt, ai, Facts(net, store, cfg["feeds"], now, say, cfg.get("manuals")), cfg, now, say)
         for name, f in (("Tìm video", r.discover), ("Sàng lọc", r.triage), ("Chấm điểm", r.judge), ("Đối chiếu lại", r.recheck)): r.step(name, f)
         if r.bad and not r.worked: # không nguồn nào trả lời: bảng tính lại cũng chẳng có gì mới, giữ bảng cũ và nói thật
             store.do("update runs set end = ?, note = ? where at = ?", now.isoformat(), "\n".join(lines)[-4000:], now.isoformat()); trouble(data, now, "; ".join(r.bad)); return "failed"

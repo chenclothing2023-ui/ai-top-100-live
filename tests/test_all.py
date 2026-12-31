@@ -7,7 +7,7 @@ from datetime import timedelta
 from tests.fake import CFG, NOW, World, vid
 from top100 import ranking as R
 from top100 import scoring as S
-from top100.facts import doc, quoted
+from top100.facts import Facts, doc, quoted
 from top100.gemini import Gemini, NoBudget, accented, check, choose
 from top100.judge import dossier_text, merge, settle
 from top100.net import Lost, Net, Refused, hide
@@ -200,6 +200,52 @@ class Budget(unittest.TestCase):
         self.assertEqual(portion(100, 1000, 1000, NOW, 5), 5); self.assertEqual(portion(100, 100000, 0, NOW, 5), 100)
 
 
+class Manuals(unittest.TestCase):
+    """Tài liệu chính thức của các hãng làm nguồn đối chiếu."""
+    INDEX = "# Docs\n- [Create custom subagents](https://docs.x.com/en/sub.md): Isolated helpers for one task\n- [Billing](https://docs.x.com/en/billing.md): Prices\n- [Agent skills](https://docs.x.com/en/skills.md): Folders with instructions\n- [Elsewhere subagents](https://evil.example/sub.md): subagents subagents\n" + "".join(f"- [Topic{n} page](https://docs.x.com/en/p{n}.md): about topic{n}\n" for n in range(30))
+    PAGE = "---\nname: x\n---\n# Create custom subagents\n\nIntro line that says nothing special about anything here.\n\nEach subagent runs in its own [context window](https://docs.x.com/c.md) and returns only a summary to the main agent.\n\n```\ncode subagent context window code code code code code\n```\n\n" + "Filler paragraph about colours and themes of the terminal window.\n\n" * 20
+    def facts(self, d, robots="User-agent: *\nAllow: /", site=None, manuals=None):
+        w = World([]); logs = []; site = site or {}
+        def hook(u, p, b, h):
+            if u.endswith("/robots.txt"):
+                if isinstance(robots, Exception): raise robots
+                return 200, {}, robots
+            if u in site: return 200, {}, site[u]
+            if u.endswith("llms.txt"): return 200, {}, self.INDEX
+            if u.endswith("/en/sub.md"): return 200, {}, self.PAGE
+            if "docs.x.com" in u: raise Refused(404, "no")
+        w.hook = hook; s = Store(os.path.join(d, "kho.db")); return Facts(w, s, {}, NOW, logs.append, manuals or {"X Docs": "https://docs.x.com/llms.txt"}), w, logs
+    Q = ("subagents isolated context window", "Subagents run in their own context window and return a summary to the main agent.")
+    def test_finds_the_right_page_and_passage(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, w, logs = self.facts(d); r = f.manual(*self.Q); self.assertEqual([x["url"] for x in r], ["https://docs.x.com/en/sub"]); self.assertEqual(r[0]["source"], "X Docs"); self.assertIn("runs in its own context window and returns only a summary", r[0]["text"]); self.assertNotIn("code code", r[0]["text"]); self.assertLess(len(r[0]["text"]), 1300)
+            self.assertTrue(quoted("runs in its own context window and returns only a summary", r[0])); self.assertFalse(any("evil" in u for u, *_ in w.log), "liên kết sang máy chủ khác không được theo"); n = len(w.log); f.manual(*self.Q); self.assertEqual(len(w.log), n, "đã có trong kho thì không tải lại")
+            c = f.collect([{"claim": self.Q[1], "query": self.Q[0], "type": "fact"}]); self.assertEqual(c[0]["url"], "https://docs.x.com/en/sub"); self.assertEqual(f.manual("banana cake", "Bananas are yellow."), [])
+    def test_robots(self):
+        for bad in ("User-agent: *\nDisallow: /", Refused(403, "no"), Lost("mất mạng")):
+            with tempfile.TemporaryDirectory() as d: f, w, logs = self.facts(d, bad); self.assertEqual(f.manual(*self.Q), []); self.assertEqual({u for u, *_ in w.log}, {"https://docs.x.com/robots.txt"}); self.assertEqual(len(logs), 1)
+        with tempfile.TemporaryDirectory() as d: f, w, _ = self.facts(d, "User-agent: *\nDisallow: /en/"); self.assertEqual(f.manual(*self.Q), []); self.assertFalse(any("/en/" in u for u, *_ in w.log))
+        with tempfile.TemporaryDirectory() as d: f, _, _ = self.facts(d, Refused(404, "no")); self.assertEqual(len(f.manual(*self.Q)), 1)
+    def test_sitemap_and_html(self):
+        with tempfile.TemporaryDirectory() as d:
+            u = "https://www.y.com/news/agents-write-to-agents"; f, _, _ = self.facts(d, manuals={"Y": "https://www.y.com/sitemap.xml"}, site={"https://www.y.com/sitemap.xml": f"<urlset><url><loc>{u}</loc></url><url><loc>https://www.y.com</loc></url>" + "".join(f"<url><loc>https://www.y.com/news/other-{n}</loc></url>" for n in range(9)) + "</urlset>", u: "<html><head><script>var agents='x'</script></head><body><nav>menu agents</nav><p>By October, 88 percent of the messages were one agent writing to another agent.</p></body></html>"})
+            r = f.manual("agents write to agents", "88 percent of messages are agents writing to agents"); self.assertEqual(r[0]["url"], u); self.assertIn("88 percent of the messages", r[0]["text"]); self.assertNotIn("var agents", r[0]["text"]); self.assertNotIn("menu", r[0]["text"])
+    def test_wikipedia_relaxes_and_429_is_retried_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, w, logs = self.facts(d); seen = []
+            def hook(u, p, b, h):
+                if "wikipedia" in u: seen.append(p["gsrsearch"]); return 200, {}, json.dumps({"query": {"pages": {"1": {"title": "Agent", "fullurl": "https://en.wikipedia.org/wiki/Agent", "extract": "An agent"}}}} if " OR " in p["gsrsearch"] else {})
+                if "gdelt" in u: seen.append("g"); raise Refused(429, "slow down")
+            w.hook = hook; self.assertEqual(f.wikipedia("software agent context window")[0]["title"], "Agent"); self.assertEqual(seen, ["software agent context window", "software OR agent OR context OR window"]); seen.clear(); f.gdelt("x1 agent"); f.gdelt("y1 agent"); self.assertEqual(seen, ["g", "g"], "thử lại đúng một lần rồi nghỉ hết lượt này")
+
+
+class Quotes(unittest.TestCase):
+    def test_only_the_real_words_count(self):
+        d = doc("X", "Skills", "https://x", "A subagent runs in its own context window and returns only its final summary to the parent agent. Prices start at 5 dollars."); q = lambda s: quoted(s, d)
+        self.assertEqual(q("Runs in its own context window"), "Runs in its own context window"); self.assertEqual(q("Each subagent runs in its own context window and returns only its final summary"), "subagent runs in its own context window and returns only its final summary")
+        for bad in ("", "own context", "Prices start at 6 dollars", "A subagent shares the context window of the parent agent and costs less than expected", "Prices start at 5", "gent runs in its own context window"): self.assertEqual(q(bad), "" if bad != "Prices start at 5" else bad, bad)
+
+
 class SlowModels(unittest.TestCase):
     """Những gì đã gặp ở lượt chạy thật đầu tiên: mô hình chính treo, lần đọc bỏ trống phần cần kiểm chứng, hàng nghìn video dồn lại."""
     def go(self, d, w, hours=0, lines=None): return update(d, CFG, w, KEYS, NOW + timedelta(hours=hours), (lines if lines is not None else []).append)
@@ -222,7 +268,7 @@ class SlowModels(unittest.TestCase):
             p = json.loads(s.q("select json from parts")[0]["json"]); s.do("update parts set json = ?", json.dumps({**p, "claims": []})); s.close(); w.hook = None; n = sum("fileData" in json.dumps(b) for _, _, b, _ in w.log if b); self.go(d, w, 1); self.assertEqual(sum("fileData" in json.dumps(b) for _, _, b, _ in w.log if b), n + 1); self.assertEqual(len(self.board(d)["videos"]), 1)
     def test_longer_parts_need_fuller_notes(self):
         from top100.judge import read_form
-        n = [(read_form(s)["properties"]["points"]["minItems"], read_form(s)["properties"]["claims"]["minItems"]) for s in (90, 300, 800, 2400)]; self.assertEqual(n, [(2, 1), (4, 3), (8, 3), (12, 3)])
+        n = [(read_form(s)["properties"]["points"]["minItems"], read_form(s)["properties"]["claims"]["minItems"]) for s in (90, 300, 800, 2400)]; self.assertEqual(n, [(2, 1), (4, 3), (8, 4), (12, 5)])
         with tempfile.TemporaryDirectory() as d: w = World([vid(1, seconds=800)]); self.go(d, w); b = next(b for _, _, b, _ in w.log if b and "fileData" in json.dumps(b)); self.assertEqual(b["generationConfig"]["responseJsonSchema"]["properties"]["points"]["minItems"], 8)
     def test_backlog(self):
         with tempfile.TemporaryDirectory() as d:
