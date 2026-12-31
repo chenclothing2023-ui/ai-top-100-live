@@ -27,7 +27,7 @@ jobs:
         run: |
           if [ "$CO_GEMINI$CO_YOUTUBE" = truetrue ]; then echo "co=1" >> "$GITHUB_OUTPUT"
           else echo "::notice::Chưa chạy vì thiếu khoá (GEMINI_API_KEY: $CO_GEMINI, YOUTUBE_API_KEY: $CO_YOUTUBE). Thêm ở Settings, Secrets and variables, Actions."; fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         if: steps.khoa.outputs.co == '1'
       - name: Lấy kho dữ liệu
         if: steps.khoa.outputs.co == '1'

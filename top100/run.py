@@ -77,8 +77,9 @@ class Run:
 
     # ---- Đoán trước video nào đáng xem, chỉ theo tiêu đề và mô tả
     def triage(self):
-        for _ in range(self.cfg["triage_batches"]):
-            rows = self.store.q("select * from videos where state = 'new' order by published desc limit 25")
+        waiting = self.store.one("select count(*) n from videos where state = 'new'")["n"]
+        for _ in range(self.cfg["triage_batches"] * (3 if waiting > 200 else 1)): # mới chạy lần đầu hoặc bị dồn thì sàng nhiều hơn
+            rows = self.store.q("select * from videos where state = 'new' order by published desc limit 30")
             if not rows: return
             r, _m = self.ai.ask("read", TRIAGE_ASK + "\n\n" + triage_text(rows), TRIAGE, self.now, viet=True); by = {x["n"]: x for x in r["videos"]}; self.worked = True
             for n, v in enumerate(rows, 1):
@@ -88,6 +89,7 @@ class Run:
                 if not x["about_ai"]: self.store.state(v["id"], "skip", "không nói về AI"); continue
                 p = .45 * x["k"] + .4 * useful(x) - .25 * x["hype"] + 15; long = v["seconds"] / 3600
                 p -= 2 * max(0, long - 2) if x["guest"].strip() else 4 * max(0, long - 1) # video rất dài tốn nhiều lượt đọc; phỏng vấn vốn dài nên trừ nhẹ hơn
+                if v["seconds"] < 180 and x["format"] not in HOWTO: p -= 15 # đoạn cắt một hai phút chỉ đáng đọc trước khi nó là mẹo dùng được ngay
                 self.store.do("update videos set state = 'triaged', triage = ?, priority = ? where id = ?", json.dumps(x, ensure_ascii=False), round(p, 2), v["id"])
 
     # ---- Đọc và chấm
@@ -115,14 +117,17 @@ class Run:
         return out
 
     def judge(self):
-        j = Judge(self.ai, self.store, self.facts, self.now, self.log); done = 0
+        j = Judge(self.ai, self.store, self.facts, self.now, self.log); done = lost = 0
         for v in self.queue():
             if not self.ai.room(300) or self.ai.clock() - self.start > LIMIT: break
             try: r = j.run(v, [x for x in self.store.results() if not x.get("gone")])
             except NoBudget as e: self.log(f"Dừng ở {v['id']}: {e}"); break
             except Unreadable as e: self.store.state(v["id"], "unreadable", f"AI không mở được video: {e}"); continue
             except Blocked as e: self.store.state(v["id"], "unreadable", f"AI từ chối đọc: {e}"); continue
-            except (Lost, Refused) as e: self.store.do("update videos set tries = tries + 1 where id = ?", v["id"]); raise e
+            except (Lost, Refused) as e: # một video hỏng thì làm video khác; hỏng hai lần liền là do dịch vụ, chờ giờ sau
+                self.store.do("update videos set tries = tries + 1 where id = ?", v["id"]); self.log(f"Không chấm được {v['id']}: {hide(e)[:200]}"); lost += 1
+                if lost > 1 or not self.ai.pick("judge", self.now): raise e
+                continue
             except Exception as e: # một video lạ không được làm hỏng bảng xếp hạng của mọi giờ sau: bỏ qua nó, thử lại vài lần rồi thôi
                 self.store.do("update videos set tries = tries + 1, why = ? where id = ?", f"lỗi khi chấm: {type(e).__name__}", v["id"]); self.log(f"Lỗi khi chấm {v['id']}: {hide(repr(e))[:300]}"); continue
             if r is None: self.store.state(v["id"], "skip", "không có lời nói hay nội dung để chấm"); continue

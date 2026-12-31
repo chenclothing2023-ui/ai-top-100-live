@@ -24,13 +24,13 @@ class Net:
     def __init__(self, sleep=time.sleep, tries=3, timeout=60): self.sleep, self.tries, self.timeout, self.sent = sleep, tries, timeout, 0
     clock = staticmethod(time.monotonic)
 
-    def call(self, url, params=None, body=None, headers=None, timeout=None):
+    def call(self, url, params=None, body=None, headers=None, timeout=None, tries=None):
         """Trả về (mã, đầu trả lời, nội dung). 304 là câu trả lời hợp lệ (chưa có gì mới)."""
         if params: url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params, doseq=True)
         h = {"User-Agent": self.AGENT, "Accept-Encoding": "gzip", **(headers or {})}; data = None
         if body is not None: data = json.dumps(body, ensure_ascii=False).encode(); h["Content-Type"] = "application/json"
-        why = ""
-        for n in range(self.tries):
+        why = ""; tries = tries or self.tries
+        for n in range(tries):
             if n: self.sleep(min(30, 2 ** n))
             self.sent += 1
             try:
@@ -38,7 +38,7 @@ class Net:
             except urllib.error.HTTPError as e:
                 if e.code == 304: return 304, dict(e.headers), ""
                 b = text(e.read(), e.headers)
-                if e.code in (500, 502, 503, 504, 408) and n + 1 < self.tries: why = f"HTTP {e.code}"; continue
+                if e.code in (500, 502, 503, 504, 408) and n + 1 < tries: why = f"HTTP {e.code}"; continue
                 raise Refused(e.code, b, dict(e.headers)) from None
             except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e: why = f"{type(e).__name__}: {hide(getattr(e, 'reason', e))}"
         raise Lost(why)

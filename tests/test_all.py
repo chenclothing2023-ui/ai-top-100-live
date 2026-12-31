@@ -200,6 +200,38 @@ class Budget(unittest.TestCase):
         self.assertEqual(portion(100, 1000, 1000, NOW, 5), 5); self.assertEqual(portion(100, 100000, 0, NOW, 5), 100)
 
 
+class SlowModels(unittest.TestCase):
+    """Những gì đã gặp ở lượt chạy thật đầu tiên: mô hình chính treo, lần đọc bỏ trống phần cần kiểm chứng, hàng nghìn video dồn lại."""
+    def go(self, d, w, hours=0, lines=None): return update(d, CFG, w, KEYS, NOW + timedelta(hours=hours), (lines if lines is not None else []).append)
+    def board(self, d): return json.load(open(os.path.join(d, "bang.json"), encoding="utf8"))
+    def test_hanging_model_is_replaced(self):
+        for bad in (Lost("TimeoutError: The read operation timed out"), Refused(503, "The model is overloaded")):
+            with tempfile.TemporaryDirectory() as d:
+                w = World([vid(1), vid(2)]); lines = []; w.hook = lambda u, p, b, h: bad if "gemini-3.8-flash:" in u else None; self.assertEqual(self.go(d, w, lines=lines), "ok"); self.assertEqual(len(self.board(d)["videos"]), 2)
+                self.assertEqual(sum("gemini-3.8-flash:" in u for u, *_ in w.log), 1, "đã treo một lần thì cả lượt không gọi lại"); self.assertTrue(any("chuyển sang mô hình khác" in x for x in lines)); st = json.load(open(os.path.join(d, "trang-thai.json"), encoding="utf8")); self.assertFalse(st.get("why"), st)
+                w.hook = None; w.videos.update([vid(3)]); self.go(d, w, 1); self.assertGreater(sum("gemini-3.8-flash:" in u for u, *_ in w.log), 1, "giờ sau thử lại mô hình tốt")
+    def test_one_bad_video_does_not_stop_the_rest(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World([vid(n) for n in range(1, 5)]); w.hook = lambda u, p, b, h: Refused(400, "API key problem") if b and "vid00000002" in json.dumps(b) and "fileData" in json.dumps(b) else None; self.go(d, w); self.assertEqual({v["id"][-1] for v in self.board(d)["videos"]}, {"1", "3", "4"})
+    def test_everything_down(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World([vid(n) for n in range(1, 6)]); w.hook = lambda u, p, b, h: Lost("treo") if "generateContent" in u else None; self.assertIn(self.go(d, w), ("ok", "failed")); self.assertLess(sum("generateContent" in u for u, *_ in w.log), 6, "mọi mô hình đều treo thì thôi, không gọi mãi")
+    def test_empty_notes_are_read_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World([vid(1)]); w.hook = lambda u, p, b, h: Lost("treo") if b and "criteria" in json.dumps(b.get("generationConfig")) else None; self.go(d, w); s = Store(os.path.join(d, "kho.db")); self.assertEqual(s.video("vid00000001")["state"], "read")
+            p = json.loads(s.q("select json from parts")[0]["json"]); s.do("update parts set json = ?", json.dumps({**p, "claims": []})); s.close(); w.hook = None; n = sum("fileData" in json.dumps(b) for _, _, b, _ in w.log if b); self.go(d, w, 1); self.assertEqual(sum("fileData" in json.dumps(b) for _, _, b, _ in w.log if b), n + 1); self.assertEqual(len(self.board(d)["videos"]), 1)
+    def test_longer_parts_need_fuller_notes(self):
+        from top100.judge import read_form
+        n = [(read_form(s)["properties"]["points"]["minItems"], read_form(s)["properties"]["claims"]["minItems"]) for s in (90, 300, 800, 2400)]; self.assertEqual(n, [(2, 1), (4, 3), (8, 3), (12, 3)])
+        with tempfile.TemporaryDirectory() as d: w = World([vid(1, seconds=800)]); self.go(d, w); b = next(b for _, _, b, _ in w.log if b and "fileData" in json.dumps(b)); self.assertEqual(b["generationConfig"]["responseJsonSchema"]["properties"]["points"]["minItems"], 8)
+    def test_backlog(self):
+        with tempfile.TemporaryDirectory() as d:
+            w = World([vid(n) for n in range(1, 251)]); f = lambda: sum("videos" in b["generationConfig"]["responseJsonSchema"]["properties"] for _, _, b, _ in w.log if b); self.go(d, w); self.assertEqual(f(), CFG["triage_batches"] * 3)
+    def test_teasers_wait(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = {**CFG, "min_seconds": 60}; w = World([vid(1, seconds=90), vid(2, seconds=600), vid(3, seconds=90, format="tips")]); w.hook = lambda u, p, b, h: Lost("treo") if b and "fileData" in json.dumps(b) else None; update(d, c, w, KEYS, NOW, lambda s: None); s = Store(os.path.join(d, "kho.db")); p = [s.video(f"vid0000000{n}")["priority"] for n in (1, 2, 3)]; s.close(); self.assertEqual((p[1] - p[0], p[1] - p[2]), (15, 0))
+
+
 class Hourly(unittest.TestCase):
     def setUp(self): self.dir = tempfile.TemporaryDirectory(); self.data = self.dir.name; self.lines = []
     def tearDown(self): self.dir.cleanup()

@@ -21,7 +21,7 @@ class World(Net):
     def _nap(self, s): self.naps.append(s); self.t += s
     def clock(self): return self.t
 
-    def call(self, url, params=None, body=None, headers=None, timeout=None):
+    def call(self, url, params=None, body=None, headers=None, timeout=None, tries=None):
         p = params or {}; self.sent += 1; self.log.append((url, p, body, dict(headers or {})))
         if self.hook:
             out = self.hook(url, p, body, headers or {})

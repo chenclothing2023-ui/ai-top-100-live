@@ -27,7 +27,7 @@ def choose(names):
 class Gemini:
     def __init__(self, net, store, key, day, calls=20, daily=450, video_daily=7 * 3600, video_run=2400, log=print, api=API, gap=4.5, tpm=200_000):
         self.net, self.store, self.key, self.day, self.calls, self.daily, self.video_daily, self.video_run = net, store, key, day, calls, daily, video_daily, video_run
-        self.log, self.clock, self.api, self.gap, self.tpm = log, net.clock, api, gap, tpm; self.made = 0; self.video = 0; self.tokens = []; self.last = -1e9; self.models = None
+        self.log, self.clock, self.api, self.gap, self.tpm = log, net.clock, api, gap, tpm; self.made = 0; self.video = 0; self.tokens = []; self.last = -1e9; self.models = None; self.off = set() # mô hình đang chậm hoặc quá tải: nghỉ hết lượt này
 
     def _h(self): return {"x-goog-api-key": self.key}
 
@@ -38,7 +38,7 @@ class Gemini:
             else:
                 _, _, b = self.net.json(self.api + "models", {"pageSize": 1000}, headers=self._h())
                 self.models = choose([m["name"] for m in b.get("models", []) if "generateContent" in m.get("supportedGenerationMethods", [])]); self.store.keep("gemini-models|" + self.day, "", json.dumps(self.models), now)
-        return [m for m in self.models[role] if not self.store.used(self.day, "het:" + m)]
+        return [m for m in self.models[role] if not self.store.used(self.day, "het:" + m) and m not in self.off]
 
     def room(self, sec=0):
         """Còn đủ lượt và đủ phút video để làm tiếp không."""
@@ -66,12 +66,13 @@ class Gemini:
         if video: parts.insert(0, {"fileData": {"fileUri": f"https://www.youtube.com/watch?v={video[0]}"}, "videoMetadata": {"startOffset": f"{video[1]}s", "endOffset": f"{video[2]}s", "fps": .1}})
         body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": {"responseMimeType": "application/json", "responseJsonSchema": schema, "maxOutputTokens": 16000, "thinkingConfig": {"thinkingLevel": think}, **({"mediaResolution": "MEDIA_RESOLUTION_LOW"} if video else {})}}
         models = self.pick(role, now); models = [m for m in models if m not in skip] or models
-        if not models: raise NoBudget("mọi mô hình đều đã hết lượt hôm nay")
-        odd = 0
+        if not models: raise Lost("mọi mô hình đều đang quá tải") if self.off else NoBudget("mọi mô hình đều đã hết lượt hôm nay")
+        odd = 0; lost = None
         for m in models:
             for turn in range(3):
-                self._pace(need); self.last = self.clock(); self.made += 1; self.store.use(self.day, "ai")
-                try: _, _, b = self.net.json(self.api + f"models/{m}:generateContent", body=body, headers=self._h(), timeout=290 if video else 120)
+                self._pace(need); self.last = began = self.clock(); self.made += 1; self.store.use(self.day, "ai")
+                try: _, _, b = self.net.json(self.api + f"models/{m}:generateContent", body=body, headers=self._h(), timeout=290 if video else 100, tries=1)
+                except Lost as e: self.off.add(m); lost = e; self.log(f"{m} không trả lời sau {self.clock() - began:.0f} giây ({e}), chuyển sang mô hình khác"); break
                 except Refused as e:
                     if e.code == 429:
                         wait = re.search(r'"retryDelay":\s*"(\d+(?:\.\d+)?)s"', e.body); per_day = "PerDay" in e.body or "per day" in e.body.lower()
@@ -79,6 +80,7 @@ class Gemini:
                         self.net.sleep(min(65, float(wait[1]) + 1 if wait else 30)); continue
                     if e.code == 404: self.store.use(self.day, "het:" + m); break
                     if e.code in (400, 403) and video and not re.search(r"api.?key|permission_denied.*(project|consumer)|billing", e.body, re.I): raise Unreadable(str(e)) from None
+                    if e.code >= 500: self.off.add(m); lost = Lost(str(e)); self.log(f"{m} đang quá tải (HTTP {e.code}), chuyển sang mô hình khác"); break
                     raise
                 if sec and turn == 0: self.video += sec; self.store.use(self.day, "video", sec)
                 n = (b.get("usageMetadata") or {}).get("totalTokenCount", need); self.tokens.append((self.clock(), n)); self.store.use(self.day, "token", n)
@@ -87,10 +89,10 @@ class Gemini:
                 try:
                     d = json.loads(t); check(d, schema)
                     if viet and not accented(d): raise ValueError("tiếng Việt không dấu")
-                    return d, m
+                    self.log(f"  {'đọc ' + video[0] if video else 'hỏi'}: {m}, {self.clock() - began:.0f} giây, {n} token"); return d, m
                 except (ValueError, KeyError) as e: self.log(f"{m} trả lời sai khuôn: {e}"); odd += 1
                 if odd >= 3: raise Confused("AI trả lời sai khuôn 3 lần")
-        raise NoBudget("không mô hình nào trả lời được lúc này")
+        raise lost or NoBudget("không mô hình nào trả lời được lúc này")
 
 
 def accented(d):
