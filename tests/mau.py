@@ -1,4 +1,4 @@
-"""Tạo một bộ dữ liệu MẪU (video không có thật) bằng chính máy chủ, để xem thử giao diện: python3 -m tests.mau <thư mục>."""
+"""Tạo một bộ dữ liệu MẪU (video không có thật) bằng chính máy chủ, để xem thử giao diện: python3 -m tests.mau <thư mục>; thêm chữ "dau-truong" để tạo mẫu cho đấu trường."""
 import random
 import sys
 from datetime import timedelta
@@ -31,4 +31,17 @@ def make(out, hours=5, n=40, now=NOW):
     finally: M.LIMIT = limit
 
 
-if __name__ == "__main__": make(sys.argv[1])
+def fight(out, hours=6, n=26, now=NOW):
+    """Đấu trường mẫu: 20 video đã đấu nhiều giải, 6 video mới vào ở giờ cuối nên còn thiếu trận."""
+    r = random.Random(11); start = now - timedelta(hours=hours - 1); all_ = []
+    for k in range(1, n + 1):
+        i, v = vid(k, f"{TITLES[k % 10]}{MORE[k // 10 % 4]} (mẫu {k})", seconds=r.choice([420, 1100, 2300, 3900]), age=r.choice([1, 5, 30, 200, 700]), score=(r.randint(62, 92),), topics=[TOPIC[k % 10]], format=SHAPE[k % 10], channel=f"Kênh mẫu {'ABCDE'[k % 5]}")
+        v["true"] = v["score"][0]; v["views"] = int(10 ** r.uniform(3, 6.3)); v["comments"] = v["views"] // 200; v["likes"] = None if k % 6 == 0 else v["views"] // 30; v["lang"] = "en"; all_.append((i, v))
+    w = World(all_[:20]); w.shake = .15
+    cfg = {**CFG, "triage_batches": 9, "arena": {"on": True, "min_field": 6, "calls_per_day": 260}, "limits": {**CFG["limits"], "ai_calls_per_day": 9000}}
+    for h in range(hours):
+        if h == hours - 1: w.videos.update(all_)
+        assert M.update(out, cfg, w, {"gemini": "k", "youtube": "k"}, start + timedelta(hours=h), lambda s: None) == "ok"
+
+
+if __name__ == "__main__": (fight if sys.argv[2:] == ["dau-truong"] else make)(sys.argv[1])

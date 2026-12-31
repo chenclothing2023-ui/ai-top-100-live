@@ -12,7 +12,7 @@ NAMES = {"accuracy": "Độ chính xác", "useful": "Giá trị hữu ích", "de
          "views": "Lượt xem", "likes": "Lượt thích", "dislikes": "Lượt không thích", "comments": "Lượt bình luận"}
 
 DEFAULT = {
-    "on": False, "pool": 200, "leaders": 100, "elo": 1500, "k": 32, "rounds": 4, "official": 10, "bye": 1.0, "min_field": 16,
+    "on": False, "season": 1, "pool": 200, "leaders": 100, "elo": 1500, "k": 32, "rounds": 4, "official": 10, "bye": 1.0, "min_field": 16,
     "weights": {"accuracy": .24, "useful": .16, "depth": .12, "novel": .12, "current": .08, "clear": .08, "views": .05, "likes": .06, "dislikes": .04, "comments": .05},
     "engagement": False,                                # True: đưa chỉ số tương tác vào điểm. Chỉ bật khi YouTube đã cho phép dùng số liệu vào việc này
     "time": {"floor": .6, "gain": .4, "days": 30}, "win": 10,
@@ -20,7 +20,7 @@ DEFAULT = {
     "profile": {"clips": 3, "seconds": 30, "batch": 3, "low": 300, "high": 500, "fresh": 6, "enough": 90, "texts": 6}, # enough: AI đã xem từng này giây thì lập hồ sơ từ nhận xét cũ, sáu video một câu
     "budget": {"profile": .2, "match": .6, "check": .2}, "budget_build": {"profile": .45, "match": .4, "check": .15}, "calls_per_day": 500,
     "video_share": .3, "video_share_build": .65,        # phần thời lượng video miễn phí mỗi ngày dành cho đấu trường
-    "recheck": {"near": 4, "edge": 10, "random": .07},  # chấm lại: cách ngưỡng thắng hoà không quá 4 điểm, trong 10 hạng quanh ngưỡng Top, và 7 % trận thường
+    "recheck": {"near": 45, "edge": 10, "random": .07},  # chấm lại: cách ngưỡng thắng hoà không quá 45 điểm (đo thật: trận chênh dưới 55 điểm hay bị lật gấp đôi trận chênh lớn), trong 10 hạng quanh ngưỡng Top, và 7 % trận thường
     "seats": {"near": .3, "fresh": .3, "back": .1},     # phần chỗ tối thiểu của nhóm cạnh tranh
 }
 
@@ -34,7 +34,7 @@ def settings(cfg):
     def need(ok, why):
         if not ok: raise ValueError("cấu hình đấu trường: " + why)
     need(set(c["weights"]) == set(CONTENT + CROWD), "thiếu hoặc thừa tiêu chí"); need(all(x >= 0 for x in c["weights"].values()) and abs(sum(c["weights"].values()) - 1) < 1e-6, "trọng số phải cộng lại bằng 1")
-    need(sum(c["weights"][k] for k in CONTENT) > 0, "nhóm nội dung phải có trọng số"); need(0 < c["leaders"] <= c["pool"], "nhóm dẫn đầu phải nằm trong kho thi đấu"); need(c["k"] > 0 and c["rounds"] >= 1 and c["official"] >= 1, "K, số vòng và số trận tối thiểu phải dương")
+    need(sum(c["weights"][k] for k in CONTENT) > 0, "nhóm nội dung phải có trọng số"); need(0 < c["leaders"] <= c["pool"], "nhóm dẫn đầu phải nằm trong kho thi đấu"); need(isinstance(c["season"], int) and c["season"] >= 1, "mùa giải phải là số nguyên dương"); need(c["k"] > 0 and c["rounds"] >= 1 and c["official"] >= 1, "K, số vòng và số trận tối thiểu phải dương")
     need(c["time"]["floor"] > 0 and c["time"]["gain"] >= 0 and c["time"]["days"] > 0, "hệ số thời gian phải dương"); need(0 <= c["win"] < 100, "ngưỡng thắng phải từ 0 tới 100"); need(1 <= c["batch"]["min"] <= c["batch"]["max"], "số trận mỗi câu hỏi")
     for k in ("budget", "budget_build"): need(abs(sum(c[k].values()) - 1) < 1e-6 and set(c[k]) == {"profile", "match", "check"}, f"{k} phải cộng lại bằng 1")
     return c

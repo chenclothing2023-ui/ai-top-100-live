@@ -136,6 +136,7 @@
  },
  "arena": {
   "on": true,
+  "season": 2,
   "pool": 200,
   "leaders": 100,
   "elo": 1500,
@@ -155,7 +156,7 @@
   "calls_per_day": 500,
   "video_share": 0.3,
   "video_share_build": 0.65,
-  "recheck": {"near": 4, "edge": 10, "random": 0.07},
+  "recheck": {"near": 45, "edge": 10, "random": 0.07},
   "seats": {"near": 0.3, "fresh": 0.3, "back": 0.1},
   "queries": ["ChatGPT explained", "Claude AI Anthropic", "Google Gemini AI", "Grok xAI", "Elon Musk artificial intelligence", "Sam Altman interview AI", "Dario Amodei interview", "AI research breakthrough explained", "how large language models work", "AI applications in industry", "neural networks lecture", "future of AI documentary"]
  },
