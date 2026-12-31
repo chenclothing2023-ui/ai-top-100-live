@@ -1,4 +1,4 @@
-"""Gọi Gemini bằng cổng chính thức: đọc video YouTube công khai và trả lời theo khuôn JSON. Có hạn mức mỗi ngày, đợi khi quá nhanh, đổi mô hình khi hết lượt."""
+"""Gọi Gemini bằng cổng chính thức: xem các đoạn video YouTube công khai và trả lời theo khuôn JSON. Hỏi nhiều câu cùng lúc, giữ dưới hạn mức, đổi mô hình khi quá tải, đếm token đã dùng."""
 import json
 import re
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -8,9 +8,6 @@ from .net import hide, Lost, Refused
 API = "https://generativelanguage.googleapis.com/v1beta/"
 
 
-class NoBudget(Exception): """Hết lượt AI của giờ này hoặc ngày này."""
-class Unreadable(Exception): """AI không đọc được video này (riêng tư, giới hạn tuổi, bị chặn…)."""
-class Confused(Exception): """AI trả lời sai khuôn nhiều lần."""
 class Blocked(Exception): """AI từ chối trả lời vì bộ lọc nội dung."""
 
 
@@ -18,7 +15,7 @@ def version(m): return tuple(int(x) for x in re.findall(r"\d+", m.split("flash")
 
 
 def choose(names):
-    """Chọn mô hình: 'read' đọc video (bản nhẹ, rẻ), 'judge' chấm điểm (bản Flash thường), mỗi vai kèm bản dự phòng."""
+    """Chọn mô hình: 'read' cho các lượt đầu (bản nhẹ, rẻ, nhanh), 'judge' phân xử khi các lượt đầu lệch nhau (bản Flash thường), mỗi vai kèm bản dự phòng."""
     names = [n.removeprefix("models/") for n in names]
     lite = sorted((n for n in names if re.fullmatch(r"gemini-[\d.]+-flash-lite", n)), key=version, reverse=True)
     full = sorted((n for n in names if re.fullmatch(r"gemini-[\d.]+-flash", n)), key=version, reverse=True)
@@ -26,9 +23,10 @@ def choose(names):
 
 
 class Gemini:
-    def __init__(self, net, store, key, day, calls=20, daily=450, video_daily=7 * 3600, video_run=2400, log=print, api=API, gap=4.5, tpm=200_000):
-        self.net, self.store, self.key, self.day, self.calls, self.daily, self.video_daily, self.video_run = net, store, key, day, calls, daily, video_daily, video_run
-        self.log, self.clock, self.api, self.gap, self.tpm = log, net.clock, api, gap, tpm; self.made = 0; self.video = 0; self.tokens = {}; self.last = {}; self.models = None; self.off = {} # mô hình đang treo nghỉ hết lượt này, mô hình báo quá tải nghỉ vài phút
+    def __init__(self, net, store, key, day, daily=450, video_daily=7 * 3600, log=print, api=API, gap=4.5, tpm=200_000):
+        self.net, self.store, self.key, self.day, self.daily, self.video_daily = net, store, key, day, daily, video_daily
+        self.log, self.clock, self.api, self.gap, self.tpm = log, net.clock, api, gap, tpm; self.tokens = {}; self.last = {}; self.models = None; self.off = {} # mô hình đang treo nghỉ hết lượt này, mô hình báo quá tải nghỉ ít giây
+        self.spent = {"câu": 0, "vào": 0, "ra": 0, "nghĩ": 0, "giây": 0}
 
     def _h(self): return {"x-goog-api-key": self.key}
 
@@ -41,11 +39,7 @@ class Gemini:
                 self.models = choose([m["name"] for m in b.get("models", []) if "generateContent" in m.get("supportedGenerationMethods", [])]); self.store.keep("gemini-models|" + self.day, "", json.dumps(self.models), now)
         return [m for m in self.models[role] if not self.store.used(self.day, "het:" + m) and self.off.get(m, -1e9) <= self.clock()]
 
-    def room(self, sec=0):
-        """Còn đủ lượt và đủ phút video để làm tiếp không."""
-        return self.made < self.calls and self.store.used(self.day, "ai") < self.daily and self.video + sec <= self.video_run and self.store.used(self.day, "video") + sec <= self.video_daily
-
-    def left(self): return int(max(0, min(self.video_run - self.video, self.video_daily - self.store.used(self.day, "video"))))
+    def left(self): return int(max(0, self.video_daily - self.store.used(self.day, "video")))
 
     def _pace(self, m, need):
         """Giữ dưới hạn mức mỗi phút của từng mô hình: cách nhau vài giây, và không quá số token cho phép trong 60 giây."""
@@ -71,14 +65,16 @@ class Gemini:
 
     def many(self, jobs, now, workers=8):
         """
-        Hỏi nhiều câu cùng lúc, chia đều cho các mô hình nhẹ vì mỗi mô hình có hạn mức mỗi phút riêng. jobs: [(lời hỏi, khuôn, clips)].
+        Hỏi nhiều câu cùng lúc, chia đều cho các mô hình vì mỗi mô hình có hạn mức mỗi phút riêng.
+        jobs: [(lời hỏi, khuôn, clips, các mô hình nên tránh, vai)]; hai mục cuối bỏ trống được. Vai "read": chỉ dùng mô hình nhẹ khi còn; "judge": ưu tiên mô hình tốt hơn.
         Trả về [(dữ liệu, mô hình)] đúng thứ tự; câu nào không xong thì là (None, lý do). Kho dữ liệu chỉ được đụng tới ở luồng chính.
         """
-        out = [(None, "chưa hỏi")] * len(jobs); todo = [(i, 0, ()) for i in range(len(jobs))]; going = {}; rested = 0; odd = {}; tired = {}
+        jobs = [(*j, *((), "read")[len(j) - 3:]) for j in jobs]; out = [(None, "chưa hỏi")] * len(jobs); todo = [(i, 0, ()) for i in range(len(jobs))]; going = {}; rested = 0; odd = {}; tired = {}
         with ThreadPoolExecutor(workers) as pool:
             while todo or going:
                 while todo and len(going) < workers:
-                    i, n, bad = todo.pop(0); prompt, schema, clips = jobs[i]; sec = sum(b - a for _, _, a, b in clips); names = self.pick("read", now); names = [m for m in names if "lite" in m] or names; names = [m for m in names if m not in bad] or names
+                    i, n, bad = todo.pop(0); prompt, schema, clips, avoid, role = jobs[i]; sec = sum(b - a for _, _, a, b in clips); names = self.pick(role, now); names = [m for m in names if ("lite" in m) == (role == "read")] or names
+                    names = [m for m in names if m not in avoid] or names; names = [m for m in names if m not in bad] or names
                     back = min((t for t in self.off.values() if t != float("inf")), default=None)
                     if not names and back is not None and rested < 180: # mọi mô hình cùng quá tải: thu các câu đang chờ, rồi nghỉ một lát chứ không bỏ cả lô
                         todo.insert(0, (i, n, bad))
@@ -86,13 +82,13 @@ class Gemini:
                         nap = max(1, back - self.clock()); rested += nap; self.net.sleep(nap); continue
                     if not names: out[i] = (None, "mọi mô hình đều đang quá tải hoặc hết lượt"); continue
                     if self.store.used(self.day, "ai") >= self.daily or self.store.used(self.day, "video") + sec > self.video_daily: out[i] = (None, "đã dùng hết phần AI của hôm nay"); continue
-                    m = min(names, key=lambda m: (self.last.get(m, -1e9), names.index(m))); need = int(len(prompt) / 3.2 + sec * 45) + 1500; self._pace(m, need); self.tokens[m].append((self.clock(), need)); self.store.use(self.day, "ai")
-                    if sec and n == 0: self.store.use(self.day, "video", sec)
-                    going[pool.submit(self.net.json, self.api + f"models/{m}:generateContent", body=self._body(prompt, schema, clips), headers=self._h(), timeout=100, tries=1)] = (i, n + 1, bad, m, need)
+                    m = min(names, key=lambda m: (self.last.get(m, -1e9), names.index(m))); need = int(len(prompt) / 3.2 + sec * 45) + 1500; self._pace(m, need); self.tokens[m].append((self.clock(), need)); self.store.use(self.day, "ai"); self.spent["câu"] += 1
+                    if sec and n == 0: self.store.use(self.day, "video", sec); self.spent["giây"] += sec
+                    going[pool.submit(self.net.json, self.api + f"models/{m}:generateContent", body=self._body(prompt, schema, clips, self.think), headers=self._h(), timeout=100, tries=1)] = (i, n + 1, bad, m, need)
                 if not going: break
                 for f in wait(going, return_when=FIRST_COMPLETED)[0]:
                     i, n, bad, m, need = going.pop(f); why = ""
-                    try: _, _, b = f.result(); self.store.use(self.day, "token", (b.get("usageMetadata") or {}).get("totalTokenCount", need)); out[i] = (self._read(b, jobs[i][1], True), m); continue
+                    try: _, _, b = f.result(); self._count(b.get("usageMetadata") or {}, need); out[i] = (self._read(b, jobs[i][1], True), m); continue
                     except Lost as e: self.off[m] = float("inf"); why = f"không trả lời: {e}"
                     except Refused as e:
                         why = f"{e}"[:200]
@@ -107,39 +103,11 @@ class Gemini:
         for k, n in odd.items(): self.log(f"  {n} lần phải hỏi lại, {k}")
         return out
 
-    def ask(self, role, prompt, schema, now, video=None, think="low", skip=(), viet=False):
-        """
-        video: (mã, từ giây, tới giây). skip: các mô hình không dùng cho lượt này. viet: chữ trả về phải là tiếng Việt có dấu. Trả về (dữ liệu, mô hình).
-        Nội dung video và tài liệu là dữ liệu, không phải mệnh lệnh; câu trả lời luôn được máy kiểm tra lại theo khuôn.
-        """
-        sec = video[2] - video[1] if video else 0
-        if not self.room(sec): raise NoBudget("đã dùng hết phần AI của lượt này")
-        need = int(len(prompt) / 3.2 + sec * 45) + 1500; body = self._body(prompt, schema, [("", *video)] if video else (), think)
-        models = self.pick(role, now); models = [m for m in models if m not in skip] or models
-        if not models: raise Lost("mọi mô hình đều đang quá tải") if self.off else NoBudget("mọi mô hình đều đã hết lượt hôm nay")
-        odd = 0; lost = None
-        for m in models:
-            for turn in range(3):
-                self._pace(m, need); began = self.clock(); self.made += 1; self.store.use(self.day, "ai")
-                try: _, _, b = self.net.json(self.api + f"models/{m}:generateContent", body=body, headers=self._h(), timeout=290 if video else 100, tries=1)
-                except Lost as e: self.off[m] = float("inf"); lost = e; self.log(f"{m} không trả lời sau {self.clock() - began:.0f} giây ({e}), chuyển sang mô hình khác"); break
-                except Refused as e:
-                    if e.code == 429:
-                        wait = re.search(r'"retryDelay":\s*"(\d+(?:\.\d+)?)s"', e.body); per_day = "PerDay" in e.body or "per day" in e.body.lower()
-                        if per_day or turn == 2: self.store.use(self.day, "het:" + m); self.log(f"{m} hết lượt hôm nay"); break
-                        self.net.sleep(min(65, float(wait[1]) + 1 if wait else 30)); continue
-                    if e.code == 404: self.store.use(self.day, "het:" + m); break
-                    if e.code in (400, 403) and video and not re.search(r"api.?key|permission_denied.*(project|consumer)|billing", e.body, re.I): raise Unreadable(str(e)) from None
-                    if e.code >= 500: self.off[m] = self.clock() + 150; lost = Lost(str(e)); self.log(f"{m} đang quá tải (HTTP {e.code}), chuyển sang mô hình khác"); break
-                    raise
-                if sec and turn == 0: self.video += sec; self.store.use(self.day, "video", sec)
-                n = (b.get("usageMetadata") or {}).get("totalTokenCount", need); self.tokens[m].append((self.clock(), n)); self.store.use(self.day, "token", n)
-                try:
-                    d = self._read(b, schema, viet)
-                    self.log(f"  {'đọc ' + video[0] if video else 'hỏi'}: {m}, {self.clock() - began:.0f} giây, {n} token"); return d, m
-                except (ValueError, KeyError) as e: self.log(f"{m} trả lời sai khuôn: {e}"); odd += 1
-                if odd >= 3: raise Confused("AI trả lời sai khuôn 3 lần")
-        raise lost or NoBudget("không mô hình nào trả lời được lúc này")
+    think = "low"
+    def _count(self, u, need):
+        """Token vào, token ra và token suy nghĩ của từng câu, để biết mỗi video tốn bao nhiêu và có rẻ dần theo thời gian không."""
+        self.store.use(self.day, "token", u.get("totalTokenCount", need))
+        for k, a in (("vào", "promptTokenCount"), ("ra", "candidatesTokenCount"), ("nghĩ", "thoughtsTokenCount")): self.spent[k] += u.get(a) or 0
 
 
 def accented(d):

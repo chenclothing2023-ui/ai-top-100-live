@@ -124,43 +124,15 @@
   "companies": ["OpenAI", "Anthropic", "Google DeepMind", "DeepMind", "Google", "xAI", "DeepSeek", "NVIDIA", "Meta AI", "Meta", "Microsoft", "Qwen", "Alibaba", "Mistral", "Mistral AI", "Perplexity"],
   "people": ["Elon Musk", "Sam Altman", "Dario Amodei", "Demis Hassabis", "Jensen Huang", "Andrej Karpathy", "Ilya Sutskever", "Geoffrey Hinton", "Yann LeCun", "Andrew Ng"]
  },
- "feeds": {
-  "OpenAI": "https://openai.com/news/rss.xml",
-  "Google DeepMind": "https://deepmind.google/blog/rss.xml",
-  "Google AI": "https://blog.google/technology/ai/rss/",
-  "NVIDIA": "https://blogs.nvidia.com/feed/",
-  "Hugging Face": "https://huggingface.co/blog/feed.xml",
-  "Microsoft Research": "https://www.microsoft.com/en-us/research/feed/",
-  "TechCrunch": "https://techcrunch.com/category/artificial-intelligence/feed/"
- },
- "manuals": {
-  "Claude Code Docs": "https://code.claude.com/docs/llms.txt",
-  "Claude Platform Docs": "https://platform.claude.com/llms.txt",
-  "Anthropic": "https://www.anthropic.com/sitemap.xml",
-  "Gemini API Docs": "https://ai.google.dev/gemini-api/docs/llms.txt",
-  "OpenAI Developers": "https://developers.openai.com/llms.txt",
-  "MCP Docs": "https://modelcontextprotocol.io/llms.txt",
-  "Agent Skills": "https://agentskills.io/llms.txt",
-  "LangChain Docs": "https://docs.langchain.com/llms.txt",
-  "n8n Docs": "https://docs.n8n.io/llms.txt",
-  "Cursor Docs": "https://cursor.com/llms.txt",
-  "Ollama Docs": "https://docs.ollama.com/llms.txt"
- },
  "popularity": {"weight": 0.1, "views": 0.5, "comments": 0.25, "live": 0.25},
- "quick": {"clips": 2, "seconds": 45, "batch": 5, "per_run": 100, "per_hour": 2, "minutes_per_day": 160},
+ "core": {"seconds": 45, "batch": 5, "fresh": 30, "looks": 5, "waves": 5, "audit": 2, "noise": 25},
  "live": ["artificial intelligence", "OpenAI", "AI agents", "Claude AI", "Gemini AI", "AI conference"],
  "limits": {
   "youtube_units_per_day": 9000,
   "youtube_searches_per_day": 60,
-  "ai_calls_per_run": 24,
   "ai_calls_per_day": 400,
-  "video_minutes_per_run": 45,
   "video_minutes_per_day": 465
  },
  "people": ["Yoshua Bengio", "Fei-Fei Li", "Satya Nadella", "Sundar Pichai", "Mark Zuckerberg", "Mustafa Suleyman", "Bill Gates", "Eric Schmidt", "Greg Brockman", "Mira Murati", "Mark Chen", "Jakub Pachocki", "Noam Brown", "John Schulman", "Jeff Dean", "Noam Shazeer", "Shane Legg", "David Silver", "Daniela Amodei", "Chris Olah", "Jan Leike", "Amanda Askell", "Boris Cherny", "Mike Krieger", "Alexandr Wang", "Aravind Srinivas", "Arthur Mensch", "Liang Wenfeng", "Lisa Su", "Masayoshi Son", "Kai-Fu Lee", "Marc Andreessen", "Reid Hoffman", "Vinod Khosla", "Richard Sutton", "John Carmack", "François Chollet", "Jim Fan", "Brett Adcock", "Ray Kurzweil", "Nick Bostrom", "Stuart Russell", "Max Tegmark", "Eliezer Yudkowsky", "Yuval Noah Harari", "Stephen Wolfram", "Terence Tao", "Ethan Mollick", "Gary Marcus", "Nathan Lambert"],
- "howto": ["Claude Code tips and tricks", "Claude skills tutorial SKILL.md", "ChatGPT tips and tricks", "Gemini tips tutorial", "NotebookLM tutorial", "prompt engineering tutorial", "MCP server tutorial", "OpenAI Codex tutorial", "Cursor AI tips tutorial", "build AI agent tutorial step by step", "n8n AI agent tutorial", "best open source AI GitHub repos", "trending AI GitHub repositories", "Claude Code subagents hooks skills", "AI coding agent workflow tutorial", "Google Antigravity tutorial", "GitHub Copilot agent mode tutorial", "run local LLM Ollama tutorial", "AI automation tutorial for work", "Perplexity tips tutorial", "Grok tips tutorial", "context engineering tutorial", "ChatGPT for Excel and documents tutorial", "AI agent skills repo", "hướng dẫn sử dụng ChatGPT", "hướng dẫn Claude Code", "mẹo dùng Gemini"],
- "shares": {
-  "interview": 0.35,
-  "howto": 0.35
- }
+ "howto": ["Claude Code tips and tricks", "Claude skills tutorial SKILL.md", "ChatGPT tips and tricks", "Gemini tips tutorial", "NotebookLM tutorial", "prompt engineering tutorial", "MCP server tutorial", "OpenAI Codex tutorial", "Cursor AI tips tutorial", "build AI agent tutorial step by step", "n8n AI agent tutorial", "best open source AI GitHub repos", "trending AI GitHub repositories", "Claude Code subagents hooks skills", "AI coding agent workflow tutorial", "Google Antigravity tutorial", "GitHub Copilot agent mode tutorial", "run local LLM Ollama tutorial", "AI automation tutorial for work", "Perplexity tips tutorial", "Grok tips tutorial", "context engineering tutorial", "ChatGPT for Excel and documents tutorial", "AI agent skills repo", "hướng dẫn sử dụng ChatGPT", "hướng dẫn Claude Code", "mẹo dùng Gemini"]
 }

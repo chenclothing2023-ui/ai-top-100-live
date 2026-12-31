@@ -8,8 +8,7 @@ NAMES = {
     "U": "Khả năng ứng dụng thực tế", "E": "Chiều sâu chuyên môn", "T": "Hiệu quả thời gian xem", "O": "Tính độc lập và khách quan",
 }
 GAP = 10            # hai lượt chấm lệch quá mức này thì phải chấm lượt ba
-MIN_EVIDENCE = 60   # điểm bằng chứng thấp hơn thì không vào bảng chính
-MIN_CONFIDENCE = 70 # độ tin cậy thấp hơn thì nằm ở danh sách chờ kiểm chứng
+MIN_CONFIDENCE = 70 # độ tin cậy thấp hơn thì chưa vào bảng, phải chấm thêm
 # Lỗi được phép trừ thẳng vào điểm xếp hạng, kèm mức trừ tối đa. Lỗi khác phải nằm trong điểm của tám tiêu chí.
 PENALTIES = {"title_mismatch": 10, "reused": 10, "ads": 6, "hidden_ai": 6, "no_risk_note": 5}
 PENALTY_NAMES = {"title_mismatch": "Tiêu đề hứa điều nội dung không có", "reused": "Lấy lại nội dung của người khác", "ads": "Quảng cáo chiếm nhiều thời gian",
@@ -60,26 +59,20 @@ def tier(score):
     return "S" if s >= 90 else "A" if s >= 80 else "B" if s >= 70 else "C" if s >= 60 else "D" if s >= 50 else "F"
 
 
-def needs_third(a, b): return abs(quality(a) - quality(b)) > GAP
+def panel(rounds):
+    """Gộp các lượt chấm: lệch nhau không quá 10 điểm thì lấy trung bình. Lệch hơn thì ba lượt lấy lượt đứng giữa, từ bốn lượt trở lên bỏ lượt cao nhất và thấp nhất rồi lấy trung bình. Trả về (tiêu chí, cách tính)."""
+    n = len(rounds); s = sorted(rounds, key=quality); how = "single" if n == 1 else "average"
+    if n > 2 and quality(s[-1]) - quality(s[0]) > GAP: s = s[1:-1]; how = "median" if n == 3 else "trimmed"
+    return {k: sum(clamp(c[k]) for c in s) / len(s) for k in WEIGHTS}, how
 
 
-def combine(a, b, c=None):
-    """Hai lượt lệch không quá 10 điểm: lấy trung bình. Lệch hơn: phải có lượt ba, lấy lượt có Q đứng giữa. Trả về (tiêu chí, cách tính)."""
-    if not needs_third(a, b): return {k: (clamp(a[k]) + clamp(b[k])) / 2 for k in WEIGHTS}, "average"
-    if c is None: raise ValueError("lệch quá 10 điểm, cần lượt chấm thứ ba")
-    return {k: clamp(sorted((a, b, c), key=quality)[1][k]) for k in WEIGHTS}, "median"
-
-
-def penalty(defects):
-    """Cộng điểm phạt. Mỗi loại lỗi tính một lần, và lỗi đã trừ trong tám tiêu chí (where khác 'P') thì không trừ nữa."""
-    used, counted = {}, {d.get("code") for d in defects if d.get("where") in WEIGHTS}
-    for d in defects:
-        k = d.get("code")
-        if d.get("where") != "P" or k not in PENALTIES or k in counted: continue
-        p = clamp(d.get("points", 0), 0, PENALTIES[k])
-        if p > 0 and p > used.get(k, {}).get("points", 0): used[k] = {"code": k, "points": round(p, 1), "why": str(d.get("why", ""))[:300]}
-    items = sorted(used.values(), key=lambda d: -d["points"])
-    return min(MAX_PENALTY, sum(d["points"] for d in items)), items
+def flaws(votes):
+    """Điểm phạt: mỗi lượt chấm nêu các lỗi nó thấy. Chỉ trừ lỗi mà ít nhất hai lượt và quá nửa số lượt cùng nêu, mỗi loại trừ một nửa mức tối đa."""
+    items = []
+    for k, most in PENALTIES.items():
+        n = sum(k in x for x in votes)
+        if n >= 2 and n * 2 > len(votes): items.append({"code": k, "points": round(most / 2, 1), "why": f"{n} trong {len(votes)} lượt chấm cùng nêu"})
+    items.sort(key=lambda d: -d["points"]); return min(MAX_PENALTY, sum(d["points"] for d in items)), items
 
 
 def freshness(kind, published, now, superseded=False):
@@ -95,31 +88,9 @@ def match(tags, interests):
     return min(100.0, 40 + 12 * hit("topics", 3) + 8 * hit("companies", 2) + 8 * hit("people", 1))
 
 
-# insider: người trong cuộc kể việc của chính mình. Đáng tin hơn một câu không nguồn, nhưng chưa ai độc lập xác nhận
-WORTH = {"supported": 1.0, "shown": .8, "firsthand": .7, "insider": .55, "unclear": .25, "contradicted": 0.0}
-
-
-def evidence_score(coverage, claims):
-    """Điểm bằng chứng 0–100: đã đọc bao nhiêu nội dung, bao nhiêu ý chính đối chiếu được, video có dẫn nguồn hay không."""
-    if not claims: return round(100 * .3 * clamp(coverage, 0, 1), 1)
-    v = sum(WORTH.get(c["verdict"], .25) for c in claims) / len(claims)
-    s = sum(1 for c in claims if c.get("cited")) / len(claims)
-    return round(100 * (.3 * clamp(coverage, 0, 1) + .5 * v + .2 * s), 1)
-
-
-def confidence(coverage, claims, spread, evidence):
-    """Độ tin cậy của kết quả (%). Các lượt chấm giống nhau chỉ chiếm 15 %, và không bao giờ kéo con số vượt xa bằng chứng: giống nhau không có nghĩa là đúng."""
-    v = sum(WORTH.get(c["verdict"], .25) for c in claims) / len(claims) if claims else 0
-    agree = 1 - min(1.0, spread / 20)
-    return round(min(100 * (.30 * clamp(coverage, 0, 1) + .55 * v + .15 * agree), evidence + 10), 1)
-
-
-def status(evidence, conf, material_error, preliminary):
-    """main: bảng chính; wait: chờ kiểm chứng; low: thiếu bằng chứng; out: sai lệch trọng yếu; prelim: mới xem tiêu đề và mô tả."""
-    if material_error: return "out"
-    if preliminary: return "prelim"
-    if evidence < MIN_EVIDENCE: return "low"
-    return "main" if conf >= MIN_CONFIDENCE else "wait"
+def status(conf, n, spread, watched, doubt=False):
+    """main: vào bảng; wait: cần chấm thêm. Phải được xem thật ít nhất một đoạn, đủ tin cậy, hai lượt lệch quá 10 điểm thì phải có lượt ba, và lỗi mới một lượt nêu (doubt) thì phải có lượt hai xác nhận hay bác bỏ."""
+    return "main" if watched and conf >= MIN_CONFIDENCE and not (n == 2 and spread > GAP) and not (n == 1 and doubt) else "wait"
 
 
 def when(s): return datetime.fromisoformat(s.replace("Z", "+00:00"))

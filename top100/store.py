@@ -9,13 +9,10 @@ SCHEMA = """
 create table if not exists videos(id text primary key, title text, channel text, channel_id text, published text, seconds int, lang text, descr text, thumb text, state text default 'new',
   why text default '', first_seen text, checked text, triage text, priority real default 0, tries int default 0, read_to int default 0, twin text);
 create index if not exists v_state on videos(state, priority);
-create table if not exists parts(video text, a int, b int, json text, model text, at text, primary key(video, a));
-create table if not exists dossiers(video text primary key, json text, at text, verified text);
-create table if not exists evals(video text, n int, round int, blind int, model text, json text, q real, at text, primary key(video, n, round));
+create table if not exists looks(video text, n int, judge text, model text, a int, b int, json text, q real, at text, primary key(video, n));
+create table if not exists study(at text primary key, json text);
 create table if not exists results(video text primary key, json text, at text);
 create table if not exists score_log(video text, at text, q real, r real, conf real, why text);
-create table if not exists pairs(a text, b text, verdict text, why text, at text, primary key(a, b));
-create table if not exists quick(video text primary key, json text, q real, model text, at text);
 create table if not exists stats(video text primary key, views int, comments int, live int, at text);
 create table if not exists snaps(at text primary key, n int);
 create table if not exists snap_rows(at text, video text, rank int, score real, primary key(at, video));
@@ -70,14 +67,21 @@ class Store:
         if v.get("views") is None and not v.get("watching"): return
         self.do("insert into stats values(?, ?, ?, ?, ?) on conflict(video) do update set views = excluded.views, comments = excluded.comments, live = max(coalesce(live, 0), excluded.live), at = excluded.at", v["id"], v.get("views"), v.get("comments"), v.get("watching") or 0, now.isoformat())
     def stats(self): return {r["video"]: {"views": r["views"], "comments": r["comments"], "live": r["live"] or None, "at": r["at"]} for r in self.q("select * from stats")}
-    def quicks(self): return {r["video"]: json.loads(r["json"]) | {"q": r["q"]} for r in self.q("select * from quick")}
+    def looks(self):
+        """Mọi lượt chấm, theo video và theo thứ tự chấm."""
+        out = {}
+        for r in self.q("select * from looks order by video, n"): out.setdefault(r["video"], []).append(json.loads(r["json"]) | {"judge": r["judge"], "model": r["model"], "a": r["a"], "b": r["b"], "q": r["q"], "at": r["at"]})
+        return out
+    def look(self, i, judge, model, a, b, d, q, at):
+        n = self.one("select coalesce(max(n), 0) + 1 n from looks where video = ?", i)["n"]; self.do("insert into looks values(?,?,?,?,?,?,?,?,?)", i, n, judge, model, a, b, json.dumps(d, ensure_ascii=False), round(q, 2), at)
+        self.do("update videos set state = 'seen', tries = 0 where id = ?", i)
     def state(self, i, s, why=""): self.do("update videos set state = ?, why = ? where id = ?", s, why[:400], i)
 
     def result(self, i): r = self.one("select json from results where video = ?", i); return json.loads(r["json"]) if r else None
     def results(self): return [json.loads(r["json"]) for r in self.q("select json from results")]
     def save_result(self, v, now, why):
         old = self.result(v["id"]); self.do("insert or replace into results values(?, ?, ?)", v["id"], json.dumps(v, ensure_ascii=False), now.isoformat())
-        if old is None or abs(old["q"] - v["q"]) >= .05 or old["confidence"] != v["confidence"] or old["status"] != v["status"]:
+        if old is None or len(old.get("looks", [])) != len(v["looks"]):
             self.do("insert into score_log values(?,?,?,?,?,?)", v["id"], now.isoformat(), v["q"], v.get("score"), v["confidence"], why)
 
     # ---- Bảng theo giờ
@@ -122,5 +126,5 @@ class Store:
         self.do("delete from used where day < ?", (now - timedelta(days=40)).date().isoformat()); self.do("delete from cache where at < ?", (now - timedelta(days=60)).isoformat())
         # thông tin video không dùng nữa thì không giữ quá 30 ngày; chỉ để lại mã để khỏi xét lại
         self.do("update videos set title = '', channel = '', descr = '', thumb = '', triage = null where state in ('skip', 'gone', 'unreadable') and checked < ?", (now - timedelta(days=30)).isoformat())
-        self.do("delete from stats where at < ? or video in (select id from videos where state in ('skip', 'gone', 'unreadable'))", (now - timedelta(days=30)).isoformat()); self.do("delete from quick where video in (select id from videos where state in ('skip', 'gone', 'unreadable'))")
-        self.do("delete from runs where at < ?", (now - timedelta(days=40)).isoformat())
+        self.do("delete from stats where at < ? or video in (select id from videos where state in ('skip', 'gone', 'unreadable'))", (now - timedelta(days=30)).isoformat()); self.do("delete from looks where video in (select id from videos where state in ('skip', 'gone', 'unreadable') and checked < ?)", (now - timedelta(days=30)).isoformat())
+        self.do("delete from runs where at < ?", (now - timedelta(days=40)).isoformat()); self.do("delete from study where at < ?", (now - timedelta(days=120)).isoformat())

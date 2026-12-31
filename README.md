@@ -1,6 +1,6 @@
 # AI TOP 100 LIVE: máy chủ xếp hạng
 
-Mỗi giờ một lần, chương trình này tìm video AI mới trên YouTube, để AI đọc nội dung, chấm điểm, kiểm tra ngược, đối chiếu với nguồn ngoài rồi xếp hạng.
+Mỗi giờ một lần, chương trình này tìm video AI mới trên YouTube, để AI xem lướt vài đoạn ngắn rồi chấm điểm, tự đo xem điểm đã đủ chắc chưa, rồi xếp hạng lại.
 Bảng được đăng thành tệp JSON ở nhánh `du-lieu`; app Xem Song Ngữ và trang web đọc từ đó.
 
 Chạy trên GitHub Actions nên không cần mở app, không cần bật máy tính. Python 3.12 trở lên, không cần cài thêm thư viện nào.
@@ -22,11 +22,10 @@ Trang web cho máy tính (không bắt buộc): Settings, Pages, Deploy from a b
 | Bước | Tệp | Việc |
 |---|---|---|
 | Tìm | `top100/youtube.py` | Hỏi API chính thức của YouTube: các kênh trong `cau_hinh.json`, cộng hai câu tìm kiếm mỗi giờ: một câu theo chủ đề hoặc theo hướng dẫn, mẹo, skill, repo (luân phiên), một câu tìm phỏng vấn của một người nổi tiếng về AI (luân phiên). Cứ hai lần tìm video mới thì một lần tìm video cũ hơn |
-| Sàng lọc | `top100/run.py` `triage` | AI đoán theo tiêu đề và mô tả xem video nào đáng đọc trước. Đây chỉ là "đánh giá sơ bộ", không phải điểm |
-| Chấm nhanh | `top100/run.py` `quick`, `top100/gemini.py` `many` | AI xem lướt hai đoạn 45 giây của mỗi video, nhiều video cùng lúc, để 100 video có điểm trong vài phút. Điểm nhanh nằm ở danh sách riêng, ghi rõ là chưa kiểm chứng, và quyết định video nào được đọc kỹ trước |
-| Đọc và chấm | `top100/judge.py`, `top100/gemini.py` | Gemini xem video qua đường dẫn YouTube (cách Google cho phép), ghi lại nội dung và các tuyên bố kiểm chứng được. Chấm hai lần độc lập, lần hai giấu tên kênh và tên người, không thấy điểm lần một |
-| Đối chiếu | `top100/facts.py` | Tìm nguồn ngoài: Wikipedia, arXiv, OpenAlex, Hacker News, GDELT, blog và tài liệu chính thức của các hãng (OpenAI, Anthropic, Google, MCP, LangChain, n8n…; có hỏi robots.txt trước), README của repo trên GitHub. Trích dẫn phải có thật trong nguồn mới được tính |
-| Tính điểm | `top100/scoring.py` | Công thức V2.0, không cần AI |
+| Sàng lọc | `top100/run.py` `triage` | AI đoán theo tiêu đề và mô tả, 30 video một câu hỏi. Đây chỉ là "đánh giá sơ bộ", không phải điểm |
+| Tự học | `top100/learn.py` | Học lại từ mọi lượt chấm đã có, chạy ngay trên máy chủ, không tốn token: đoán video nào có cơ hội vào bảng, và điểm nào đã đủ chắc |
+| Chấm | `top100/judge.py`, `top100/run.py` `watch`, `top100/gemini.py` | Gemini xem một đoạn 45 giây của mỗi video qua đường dẫn YouTube (cách Google cho phép), năm video một câu hỏi, nhiều câu cùng lúc. Điểm nào chưa đủ chắc thì chấm thêm lượt nữa |
+| Tính điểm | `top100/scoring.py` | Gộp các lượt và áp công thức, không cần AI |
 | Xếp hạng | `top100/ranking.py`, `run.py` `rank` | Bỏ trùng, xử lý đồng điểm, tính biến động 1 giờ, 24 giờ, 7 ngày, 30 ngày |
 | Soát và đăng | `run.py` `sane`, `top100/publish.py`, `cong-cu/kho.sh` | Bảng có gì lạ thì không đăng, giữ bảng cũ |
 
@@ -35,42 +34,76 @@ Trang web cho máy tính (không bắt buộc): Settings, Pages, Deploy from a b
     Q = 0,25A + 0,20K + 0,15I + 0,10N + 0,10U + 0,10E + 0,05T + 0,05O
     R = MAX(0, MIN(100, 0,7Q + 0,1F + 0,1M + 0,1H − P))
 
-Hai lượt lệch quá 10 điểm thì chấm lượt ba và lấy lượt ở giữa, không quá 10 thì lấy trung bình.
-Bằng chứng dưới 60 hoặc độ tin cậy dưới 70 % thì nằm ở danh sách chờ. Sai lệch trọng yếu thì loại. Biến động thứ hạng không cộng vào điểm.
+### Lõi chấm: nhanh, ít token, và biết khi nào mình chưa chắc
 
-Hai lượt cho điểm giống nhau **không** chứng tỏ điểm đúng: trong độ tin cậy, độ nhất quán chỉ chiếm 15 %, phần kiểm chứng với nguồn ngoài chiếm 55 %, phần video đã đọc được chiếm 30 %.
+**Một lượt chấm** là một đoạn 45 giây cộng tiêu đề và mô tả đã rút gọn. AI ghi nhận xét trước rồi mới cho tám điểm. Mỗi video có thể có một tới năm lượt, các lượt cố ý khác nhau: đoạn khác, mô hình khác, đứng cạnh những video khác, và không thấy điểm của lượt trước. Đoạn xem chọn theo mục lục trong mô tả (nếu có), tránh phần chào hỏi và quảng cáo.
 
-### Điểm nhanh
+**Điểm** là trung bình các lượt; có lượt lệch nhau quá 10 điểm thì lấy lượt ở giữa; từ bốn lượt thì bỏ cao nhất và thấp nhất. Lỗi (nội dung khác tiêu đề, quảng cáo quá nhiều…) chỉ bị trừ khi ít nhất hai lượt cùng nêu, và chỉ trừ một nửa mức tối đa.
 
-- Lượt đầu tiên chấm nhanh đủ một bảng (tối đa 100 video, `quick.per_run`), sau đó mỗi giờ thêm vài video mới nổi bật (`quick.per_hour`), vì xem lướt cũng dùng chung số phút video mỗi ngày với đọc kỹ.
-- Đo thật ngày 31/12/2026 với khoá miễn phí: 95 video trong 184 giây, video nào cũng được xem 67 tới 90 giây.
-- Điểm nhanh chưa đối chiếu nguồn, chưa có điểm phạt nên thường cao hơn điểm chấm kỹ. Có từ tám video chấm cả hai cách trở lên thì máy tự chỉnh điểm nhanh theo độ lệch trung vị, và ghi độ lệch vào nhật ký.
+**Độ tin cậy** là xác suất điểm hiện ra cách ý chung của các giám khảo AI không quá 5 điểm. Từ 70 % trở lên mới vào bảng. Nó tính từ ba thứ đo được: số lượt, các lượt lệch nhau bao nhiêu, và điểm có khớp với điều máy đoán trước hay không. Dưới mức đó thì chấm thêm ngay trong cùng lượt chạy, tối đa năm lượt; hai lượt lệch nhau quá 10 điểm thì lượt thứ ba dùng mô hình tốt hơn.
+
+**Tự học** (`top100/learn.py`) sau mỗi đợt chấm:
+
+- *Thói quen của từng giám khảo*: mô hình nào hay cho cao hay thấp hơn thì được chỉnh lại.
+- *Sai số của một lượt chấm*: đo từ những video có nhiều lượt. Mỗi giờ soát lại hai video trong bảng để con số này luôn là số thật.
+- *Học trò*: một phép hồi quy nhỏ đoán trước điểm từ kênh, chủ đề, độ dài, kết quả sàng tiêu đề… Nó **không** cho điểm, chỉ quyết định nên tốn token vào đâu. Đoán càng sát thì càng nhiều video chỉ cần một lượt, và video gần như chắc không vào được bảng (dưới 10 % cơ hội) thì khỏi xem. Trong số bị bỏ, thỉnh thoảng vẫn xem vài video để biết nó có chê nhầm không. Sai số của nó luôn đo trên video nó chưa thấy khi học.
+
+Số đo từng lượt chạy nằm ở mục `learn` trong `bang.json`, app và trang web đều hiện.
+
+**Độ tin cậy này không phải gì:** nó cho biết các mô hình AI (cùng một hãng) có thống nhất với nhau hay không, chứ không chứng minh video nói đúng sự thật, và chưa được so với điểm của người thật. Máy chủ không còn đối chiếu với nguồn ngoài; đó là cái giá của việc chấm nhanh và ít token.
+
+### Số đo thật ngày 31/12/2026
+
+60 video, khoá miễn phí, cùng một nhóm video cho mọi cách:
+
+| Cách chấm | Token mỗi video (vào + ra + suy nghĩ) | 60 video mất |
+|---|---|---|
+| **Đoạn 45 giây, 5 video một câu, 3.5 Flash Lite** (đang dùng, lượt đầu) | 1.697 + 198 + 0 | 64 giây |
+| **Đoạn 45 giây, 5 video một câu, 3.1 Flash Lite** (đang dùng, lượt sau) | 1.681 + 140 + 134 | 55 giây |
+| Đoạn 20 giây, 5 video một câu | 896 + 133 + 0 | 64 giây |
+| Chỉ đọc tiêu đề và mô tả, 5 video một câu | 260 + 136 + 0 | 61 giây |
+| Chỉ đọc tiêu đề và mô tả, 10 video một câu | 212 + 137 + 0 | 54 giây |
+| Chỉ đọc tiêu đề và mô tả, mỗi câu một video | 642 + 150 + 0 | 297 giây |
+| Xem trọn video (6 video, dài 3 tới 15 phút) | khoảng 19.400 + 150 + 0 | chưa đo cả nhóm |
+
+Hỏi năm video một câu nhanh gần gấp năm và phần chữ rẻ bằng một nửa so với hỏi từng video. Lên mười video chỉ bớt thêm khoảng 47 token mỗi video, trong khi điểm dễ dính vào video đứng cạnh hơn, nên dừng ở năm.
+Đoạn 20 giây rẻ hơn gần một nửa, nhưng **chưa có số liệu** cho thấy nó đáng tin bằng đoạn 45 giây nên chưa dùng. Sai số của một lượt chấm được đo liên tục khi chạy thật (`learn.noise`).
+
+### Dựa trên những bài nghiên cứu nào
+
+| Ý dùng ở đây | Bài |
+|---|---|
+| Nhiều mô hình nhỏ chấm rồi gộp lại, thay cho một mô hình lớn | [Replacing Judges with Juries](https://arxiv.org/abs/2404.18796) |
+| Chỉ hỏi thêm khi chưa đủ chắc | [Trust or Escalate](https://arxiv.org/abs/2407.18370), [Adaptive-Consistency](https://arxiv.org/abs/2305.11860) |
+| Chấm theo lô nhỏ, mỗi lượt xáo lại lô | [BatchEval](https://arxiv.org/abs/2401.00437), [Judged in Company](https://arxiv.org/abs/2610.40241) |
+| Các giám khảo AI hay sai giống nhau, thêm lượt không có nghĩa là thêm bằng chứng | [Nine Judges, Two Effective Votes](https://arxiv.org/abs/2605.29800) |
+| Nhận xét trước, cho điểm sau | [Large Language Models are not Fair Evaluators](https://arxiv.org/abs/2305.17926) |
+| Dùng phép đoán rẻ kết hợp với ít lượt đo để có khoảng sai số | [AutoEval Done Right](https://arxiv.org/abs/2403.07008) |
+| Chọn đoạn hay thay vì lấy đều | [From Frames to Clips](https://arxiv.org/abs/2510.02262) |
 
 ### Sức hút H: lượt xem, bình luận, người xem trực tiếp
 
 - H từ 0 tới 100, tính theo bậc mười từ số công khai của YouTube, lấy lại mỗi giờ. Lượt xem chiếm một nửa (nửa theo tổng, nửa theo mỗi ngày, để video mới không thua thiệt), bình luận một phần tư, số người xem trực tiếp cùng lúc một phần tư. Con số nào không có thì chia lại cho các con số còn lại. Không có số nào thì phần của H lấy theo Q, không lợi cũng không thiệt.
 - YouTube chỉ cho biết số người xem trực tiếp trong lúc đang phát, nên máy đo mỗi giờ khi buổi phát còn diễn ra và giữ mức cao nhất. Buổi nào phát xong thì vào hàng chờ chấm như video thường. Buổi phát xong trước khi máy tìm thấy thì không có con số này.
-- H chỉ chiếm 10 % (`popularity.weight` trong `cau_hinh.json`, đặt 0 là tắt và quay về 0,8Q). Nó không chạm vào Q, bằng chứng, độ tin cậy, nên video đông người xem mà nói sai vẫn bị loại.
+- H chỉ chiếm 10 % (`popularity.weight` trong `cau_hinh.json`, đặt 0 là tắt và quay về 0,8Q). Nó không chạm vào Q hay độ tin cậy.
 - **Rủi ro cần biết:** quy định dành cho nhà phát triển của YouTube không cho dùng số liệu API như lượt xem để tạo ra điểm số mới, trừ khi được YouTube duyệt riêng. Chủ kho đã biết và chọn dùng. Nếu YouTube nhắc nhở thì đặt `popularity.weight` về 0. Trang web ghi rõ đây là điểm của AI TOP 100 LIVE, không phải của YouTube.
 
 ### Phỏng vấn, hướng dẫn, mẹo, skill, repo
 
-- Hai nhóm này có phần thời gian đọc riêng trong `shares`: phỏng vấn 35 %, hướng dẫn cùng mẹo, skill, repo 35 %, phần còn lại cho tin tức, bài giảng, nghiên cứu… Nhóm nào thiếu video thì nhóm khác dùng phần đó.
-- `shares` và `people` chỉ quyết định video nào được **đọc trước**. Điểm chất lượng chấm như mọi video khác: khách nổi tiếng không được cộng điểm, lượt chấm thứ hai còn giấu tên khách. Riêng M (mức hợp với bạn, 10 % điểm) có tính người, hãng và chủ đề trong `interests`.
-- Người trong cuộc tự kể về công ty hay việc của mình mà chưa ai xác nhận thì ghi đúng như vậy. Loại này nặng hơn câu không có nguồn nhưng nhẹ hơn điều đã đối chiếu được, nên một video chỉ toàn lời tự kể thì chưa vào bảng chính.
-- Repo chỉ hiện khi README của nó có thật trên GitHub. README là lời của chính tác giả, nên chỉ xác nhận được repo là gì và dùng ra sao, không xác nhận được là tốt, nhanh hay an toàn. Máy chủ **không** kiểm tra mã độc trong repo.
+- Các câu tìm kiếm mỗi giờ luân phiên giữa chủ đề, hướng dẫn (`howto`) và phỏng vấn (`people`). Điểm chất lượng chấm như mọi video khác: khách nổi tiếng không được cộng điểm. Riêng M (mức hợp với bạn, 10 % điểm) có tính người, hãng và chủ đề trong `interests`.
+- Repo chỉ hiện khi README của nó có thật trên GitHub. README là lời của chính tác giả; máy chủ **không** kiểm tra repo có tốt hay có mã độc không.
 
 ## Giới hạn cần biết
 
-- **Bảng đầy dần.** Loại miễn phí của Gemini đọc tối đa 8 giờ video YouTube mỗi ngày, `cau_hinh.json` để mức 7 giờ 45 phút và máy chia đều cho 24 lượt trong ngày. Điểm nhanh có ngay trong lượt đầu, còn bảng chính (đọc hết và đối chiếu nguồn) phải nhiều ngày mới đầy, và số video không bị ép cho đủ 100.
+- **Hạn mức miễn phí.** Loại miễn phí của Gemini xem tối đa 8 giờ video YouTube mỗi ngày; `cau_hinh.json` để mức 7 giờ 45 phút, bằng khoảng 620 lượt chấm 45 giây. Số video không bị ép cho đủ 100.
 - **Giờ chạy có thể trễ.** GitHub không bảo đảm chạy đúng phút. Lịch đặt ba mốc mỗi giờ để bù; mốc nào chưa đủ giờ thì tự bỏ qua. Nếu cần đúng giờ tuyệt đối thì phải thuê máy chủ riêng và chạy cùng lệnh bằng cron.
-- **AI vẫn có thể sai.** Nguồn ngoài không phải lúc nào cũng có, nhất là với tin rất mới. Trang chi tiết luôn ghi rõ tuyên bố nào chưa tìm được nguồn.
+- **AI vẫn có thể sai.** AI chỉ xem vài đoạn ngắn và không đối chiếu nguồn ngoài. Trang chi tiết ghi rõ đã xem đoạn nào để bạn tự kiểm tra.
 - Khoá miễn phí của Gemini: Google có thể dùng nội dung gửi lên để cải thiện sản phẩm. Ở đây chỉ gửi video công khai và lời dặn chấm điểm.
 
 ## Chỉnh
 
-`cau_hinh.json`: `channels` (kênh theo dõi), `queries` (câu tìm theo chủ đề), `howto` (câu tìm hướng dẫn, mẹo, skill, repo), `people` (người nổi tiếng cần tìm phỏng vấn, cộng với người trong `interests`), `shares` (phần thời gian đọc), `interests` (sở thích, dùng cho M), `popularity` (tỉ trọng của sức hút và từng con số), `quick` (chấm nhanh: số đoạn, số giây, số video mỗi câu hỏi, số phút mỗi ngày), `live` (câu tìm buổi đang phát trực tiếp), `limits` (mức dùng tối đa mỗi lượt, mỗi ngày).
-Muốn bảng đầy nhanh hơn thì bật trả tiền cho khoá Gemini rồi nâng `video_minutes_per_run`, `video_minutes_per_day`, `ai_calls_per_run`, `ai_calls_per_day`. Nên đặt mức chi tối đa ở Google trước.
+`cau_hinh.json`: `channels` (kênh theo dõi), `queries` (câu tìm theo chủ đề), `howto` (câu tìm hướng dẫn, mẹo, skill, repo), `people` (người nổi tiếng cần tìm phỏng vấn, cộng với người trong `interests`), `interests` (sở thích, dùng cho M), `popularity` (tỉ trọng của sức hút và từng con số), `core` (lõi chấm: `seconds` số giây mỗi đoạn, `batch` số video mỗi câu hỏi, `fresh` số video mới mỗi giờ khi bảng đã đầy, `looks` số lượt tối đa mỗi video, `waves` số đợt nối nhau, `audit` số video soát lại mỗi giờ, `noise` phương sai ban đầu của một lượt chấm), `live` (câu tìm buổi đang phát trực tiếp), `limits` (mức dùng tối đa mỗi ngày).
+Muốn chấm nhiều hơn thì bật trả tiền cho khoá Gemini rồi nâng `video_minutes_per_day`, `ai_calls_per_day` và `core.fresh`. Nên đặt mức chi tối đa ở Google trước.
 
 ## Lưu trữ và sự cố
 
@@ -80,6 +113,6 @@ Muốn bảng đầy nhanh hơn thì bật trả tiền cho khoá Gemini rồi n
 
 ## Kiểm thử
 
-    python3 -W ignore -m unittest tests.test_all   # YouTube, Gemini và nguồn ngoài đều là bản giả, không tốn lượt nào
+    python3 -W ignore -m unittest tests.test_all   # YouTube, Gemini và GitHub đều là bản giả, không tốn lượt nào
     bash tests/thu_kho.sh                          # cất và lấy kho, kể cả khi mất mạng hay kho hỏng
     python3 -W ignore -m tests.mau <thư mục>       # sinh bảng mẫu để xem thử trang web, app cũng dùng nó làm dữ liệu kiểm thử

@@ -5,11 +5,12 @@ from datetime import timedelta
 
 from . import ranking as R
 from . import scoring as S
-from .judge import FORMATS, TOPICS, useful
+from .judge import FORMATS, TOPICS
 
 VERSION = 1
-CARD = ("id", "title", "channel", "thumb", "seconds", "published", "lang", "format", "shelf", "tags", "score", "tier", "q", "f", "m", "h", "stats", "penalty", "confidence", "evidence", "headline")
-FULL = ("criteria", "reasons", "penalties", "check", "claims", "summary", "learn", "watch", "skip", "coverage", "ads", "repos", "superseded", "material_error", "judged", "verified", "status")
+CARD = ("id", "title", "channel", "thumb", "seconds", "published", "lang", "format", "shelf", "tags", "score", "tier", "q", "f", "m", "h", "stats", "penalty", "confidence", "margin", "watched", "headline")
+FULL = ("criteria", "penalties", "looks", "coverage", "repos", "judged", "status")
+EMPTY = {"evidence": 0, "reasons": {}, "claims": [], "summary": "", "learn": [], "watch": [], "skip": [], "ads": 0, "superseded": False, "material_error": False} # app bản cũ cần có đủ các mục này
 
 
 def write(path, d):
@@ -28,40 +29,42 @@ def trouble(data, now, why):
 
 
 def better(r, rows):
-    """Video thay thế đáng xem hơn: ưu tiên kết luận so trực tiếp của AI, sau đó tới video cùng chủ đề và nội dung gần nhất có điểm cao hơn."""
-    by = {x["id"]: x for x in rows}; me = r.get("score", 0)
-    direct = [by[p["id"]] for p in r.get("pairs", []) if p["verdict"] in ("worse", "same_content") and p["id"] in by and by[p["id"]]["score"] > me]
-    if direct: return max(direct, key=lambda x: x["score"])["id"]
-    near = sorted(((R.alike(r, x), x["score"], x["id"]) for x in rows if x["id"] != r["id"] and x["score"] > me and set(x["tags"]["topics"]) & set(r["tags"]["topics"])), reverse=True)
+    """Video thay thế đáng xem hơn: cùng chủ đề, nội dung gần nhất và điểm cao hơn."""
+    near = sorted(((R.alike(r, x), x["score"], x["id"]) for x in rows if x["id"] != r["id"] and x["score"] > r["score"] and set(x["tags"]["topics"]) & set(r["tags"]["topics"])), reverse=True)
     return near[0][2] if near and near[0][0] >= .05 else None
 
 
-def publish(data, store, cfg, now, rows, wait, out, twins, wrong, bad, run):
+def progress(store, now):
+    """Đường học của AI: số đo của lượt này và mỗi ngày một điểm trong 60 ngày gần nhất."""
+    day = {}; last = None
+    for r in store.q("select * from study order by at"):
+        d = last = json.loads(r["json"]) | {"at": r["at"]}; t = day.setdefault(r["at"][:10], {"new": 0, "looks": 0, "tokens": 0, "seconds": 0})
+        for k, n in (("new", d["new"]), ("looks", d["new"] + d["again"] + d["audit"]), ("tokens", d["in"] + d["out"]), ("seconds", d["seconds"])): t[k] += n
+        t.update({k: d[k] for k in ("noise", "err", "corr", "learned", "reliable", "each")})
+    return last and last | {"days": [{"day": k, **t} for k, t in list(day.items())[-60:]]}
+
+
+def publish(data, store, cfg, now, rows, wait, out, twins, bad, run):
     board = {b["video"]: b for b in store.q("select * from board")}; seen = store.one("select count(*) n from videos")["n"]; keep = set()
     def card(r):
-        c = {k: r[k] for k in CARD}
+        c = {k: r[k] for k in CARD} | {"evidence": 0, "n": len(r["looks"])}
         if "rank" in r: b = board[r["id"]]; c.update(rank=r["rank"], moves=r["moves"], best=b["best"], best_at=b["best_at"], hours=round(b["hours"], 1), since=b["first_in"])
         return c
     wait = R.order(wait)[:60]
     for r in rows + wait:
-        d = card(r) | {k: r[k] for k in FULL}; d["check"] = {**r["check"], "pairs": [{**p, "title": (store.video(p["id"]) or {"title": ""})["title"]} for p in r["pairs"] if store.video(p["id"])]}
-        alt = better(r, rows); d["better"] = alt; d["history"] = store.history(r["id"], now); d["scores"] = [[x["at"], x["q"], x["conf"], x["why"]] for x in store.q("select * from score_log where video = ? order by at", r["id"])][-40:]
+        d = card(r) | EMPTY | {k: r[k] for k in FULL} | {"check": {"rounds": [{"q": x["q"]} for x in r["looks"]], "spread": r["spread"], "how": r["how"], "notes": [], "against": "", "pairs": []}, "verified": r["judged"]}
+        d["better"] = better(r, rows); d["history"] = store.history(r["id"], now); d["scores"] = [[x["at"], x["q"], x["conf"], x["why"]] for x in store.q("select * from score_log where video = ? order by at", r["id"])][-40:]
         d["same_as_this"] = [i for i, k in twins.items() if k == r["id"]]; write(os.path.join(data, "video", r["id"] + ".json"), {"v": VERSION, "updated": now.isoformat(), **d}); keep.add(r["id"] + ".json")
-    guess, quick, stats = [], store.quicks(), store.stats()
-    for v in store.q("select * from videos where state in ('triaged', 'reading', 'read') and id in (select video from quick) order by priority desc limit 400") + store.q("select * from videos where state in ('triaged', 'reading', 'read') and id not in (select video from quick) order by priority desc limit 40"):
-        t = json.loads(v["triage"] or "{}"); k = quick.get(v["id"]); n = stats.get(v["id"])
-        g = {x: v[x] for x in ("id", "title", "channel", "thumb", "seconds", "published", "lang")} | {"reading": v["state"] != "triaged", "stats": n, "quick": bool(k)}
-        if k: r = run.fast(k, v, run.pull(n, v["published"])); g |= {"guess": round(r), "score": r, "tier": S.tier(r), "why": k["headline"][:260], "format": k["format"], "watched": k["seconds"], "criteria": k["criteria"], "tags": {x: k[x] for x in ("topics", "companies", "people")}}
-        else: g |= {"guess": round(max(0, min(100, .5 * t.get("k", 0) + .5 * useful(t) - .2 * t.get("hype", 0)))), "why": t.get("why", ""), "format": t.get("format", "other"), "tags": {"topics": t.get("topics", []), "companies": [], "people": []}}
-        guess.append(g)
-    size = max(40, 100 - len(rows) - len(wait)); known = sorted((g for g in guess if g["quick"]), key=lambda g: -g["score"])[:size]; guess = known + [g for g in guess if not g["quick"]][:max(0, min(40, size - len(known)))]
+    guess, stats = [], store.stats()
+    for v in store.q("select * from videos where state = 'triaged' order by priority desc, id limit 40"): # chưa xem: chỉ là lời đoán, không có điểm
+        t = json.loads(v["triage"] or "{}"); guess.append({x: v[x] for x in ("id", "title", "channel", "thumb", "seconds", "published", "lang")} | {"reading": False, "quick": False, "stats": stats.get(v["id"]), "guess": round(max(0, min(100, v["priority"]))), "why": t.get("why", ""), "format": t.get("format", "other"), "tags": {"topics": t.get("topics", []), "companies": [], "people": []}})
     left = []
     for o in out[:30]:
-        v = store.video(o["id"]); r = store.result(o["id"])
-        if v: left.append({"id": o["id"], "title": v["title"], "was": o["was"], "why": "video không còn xem được" if v["state"] == "gone" else "trùng nội dung với video có giá trị hơn" if o["id"] in twins else "có sai lệch thông tin trọng yếu" if r and r["material_error"] else "chưa đủ bằng chứng" if r and r["status"] != "main" else "có video khác giá trị hơn"})
+        v = store.video(o["id"]); r = run.table.get(o["id"])
+        if v: left.append({"id": o["id"], "title": v["title"], "was": o["was"], "why": "video không còn xem được" if v["state"] == "gone" else "trùng nội dung với video có giá trị hơn" if o["id"] in twins else "tiêu đề hoặc nội dung đổi, đang chấm lại" if r is None else "các lượt chấm lệch nhau, đang chấm thêm" if r["status"] != "main" else "có video khác giá trị hơn"})
     nxt = now + timedelta(minutes=60)
-    write(os.path.join(data, "bang.json"), {"v": VERSION, "updated": now.isoformat(), "next": nxt.isoformat(), "every": 60, "tz": "Asia/Ho_Chi_Minh", "counts": {"seen": seen, "main": len(rows), "wait": len(wait), "queue": len(guess), "quick": sum(g["quick"] for g in guess), "wrong": len(wrong), "same": len(twins)},
-        "names": {"criteria": S.NAMES, "weights": S.WEIGHTS, "topics": TOPICS, "formats": FORMATS, "penalties": S.PENALTY_NAMES}, "formula": {"q": round(.8 - cfg.get("popularity", {}).get("weight", 0), 3), "f": .1, "m": .1, "h": cfg.get("popularity", {}).get("weight", 0)}, "boards": R.boards(rows, now), "videos": [card(r) for r in rows], "wait": [card(r) | {"why": "chưa đủ bằng chứng" if r["status"] == "low" else "độ tin cậy dưới 70 %"} for r in wait], "guess": guess, "out": left})
+    write(os.path.join(data, "bang.json"), {"v": VERSION, "updated": now.isoformat(), "next": nxt.isoformat(), "every": 60, "tz": "Asia/Ho_Chi_Minh", "counts": {"seen": seen, "main": len(rows), "wait": len(wait), "queue": store.one("select count(*) n from videos where state in ('new', 'triaged')")["n"], "scored": len(run.table), "same": len(twins)},
+        "names": {"criteria": S.NAMES, "weights": S.WEIGHTS, "topics": TOPICS, "formats": FORMATS, "penalties": S.PENALTY_NAMES}, "formula": {"q": round(.8 - cfg.get("popularity", {}).get("weight", 0), 3), "f": .1, "m": .1, "h": cfg.get("popularity", {}).get("weight", 0)}, "boards": R.boards(rows, now), "videos": [card(r) for r in rows], "wait": [card(r) | {"why": "AI chưa mở được video, mới đọc tiêu đề và mô tả" if not r["watched"] else "hai lượt chấm lệch nhau quá 10 điểm" if r["spread"] > S.GAP else "độ tin cậy dưới 70 %"} for r in wait], "guess": guess, "out": left, "learn": progress(store, now)})
     write(os.path.join(data, "trang-thai.json"), {"v": VERSION, "ok": True, "updated": now.isoformat(), "next": nxt.isoformat(), "tried": now.isoformat(), "why": "; ".join(bad)[:300]})
     folder = os.path.join(data, "video")
     if os.path.isdir(folder):
