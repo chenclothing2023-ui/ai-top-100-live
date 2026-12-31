@@ -271,6 +271,13 @@ class Core(unittest.TestCase):
     def test_minutes_a_day(self):
         with tempfile.TemporaryDirectory() as d:
             c = {**FAST, "limits": {**FAST["limits"], "video_minutes_per_day": 9}}; w = World([vid(n, seconds=1800) for n in range(1, 31)]); self.go(d, w, cfg=c); s = Store(os.path.join(d, "kho.db")); self.assertLessEqual(s.used("2026-12-31", "video"), 540); self.assertEqual(sum(x["b"] - x["a"] for l in s.looks().values() for x in l), 540); s.close()
+    def test_short_budget_is_shared(self):
+        """Hạn mức xem video không đủ cho mọi việc: vừa chấm thêm video cũ, vừa xem video mới, và các giờ sau vẫn còn phần."""
+        with tempfile.TemporaryDirectory() as d:
+            w = World(self.real(260)); late = {i: w.videos.pop(i) for i in list(w.videos)[100:]}; c = {**FAST, "triage_batches": 9, "limits": {**FAST["limits"], "video_minutes_per_day": 200}}; self.go(d, w, cfg={**c, "core": {"looks": 1}}); w.videos.update(late); got = []
+            for h in (1, 2, 3, 4): lines = []; self.go(d, w, h, c, lines); x = self.board(d)["learn"]; got.append((x["new"], x["again"] + x["audit"], x["calls"]))
+            self.assertTrue(all(new >= 2 and old >= 2 for new, old, _ in got), (got, lines)); self.assertTrue(any("chỉ đủ" in x for x in lines), lines); self.assertTrue(all(calls <= (new + old) / 5 + 2 for new, old, calls in got[1:]), ("các nhóm lẻ phải gộp lại thành lô", got))
+            s = Store(os.path.join(d, "kho.db")); self.assertLessEqual(sum(s.used(x, "video") for x in ("2026-12-30", "2026-12-31", "2027-01-01")), 2 * 12000); s.close()
     def test_old_store_is_taken_over(self):
         """Kho của bản trước: điểm nhanh và điểm chấm kỹ cũ thành lượt chấm của những giám khảo riêng, không chấm lại từ đầu."""
         with tempfile.TemporaryDirectory() as d:

@@ -48,6 +48,8 @@ Trang web cho máy tính (không bắt buộc): Settings, Pages, Deploy from a b
 - *Sai số của một lượt chấm*: đo từ những video có nhiều lượt. Mỗi giờ soát lại hai video trong bảng để con số này luôn là số thật.
 - *Học trò*: một phép hồi quy nhỏ đoán trước điểm từ kênh, chủ đề, độ dài, kết quả sàng tiêu đề… Nó **không** cho điểm, chỉ quyết định nên tốn token vào đâu. Đoán càng sát thì càng nhiều video chỉ cần một lượt, và video gần như chắc không vào được bảng (dưới 10 % cơ hội) thì khỏi xem. Trong số bị bỏ, thỉnh thoảng vẫn xem vài video để biết nó có chê nhầm không. Sai số của nó luôn đo trên video nó chưa thấy khi học.
 
+**Chia hạn mức:** khoá miễn phí cho xem 8 giờ video mỗi ngày, tức khoảng 620 lượt chấm. Phần này được rải đều cho các giờ còn lại trong ngày; khi bảng chính chưa đủ 100 video thì mỗi giờ được dùng nhiều gấp ba. Không đủ cho mọi việc thì chia đôi: một nửa soát và chấm thêm video cũ, một nửa xem video mới. Các nhóm video lẻ được gộp lại thành lô năm để khỏi trả tiền lời dặn nhiều lần.
+
 Số đo từng lượt chạy nằm ở mục `learn` trong `bang.json`, app và trang web đều hiện.
 
 **Độ tin cậy này không phải gì:** nó cho biết các mô hình AI (cùng một hãng) có thống nhất với nhau hay không, chứ không chứng minh video nói đúng sự thật, và chưa được so với điểm của người thật. Máy chủ không còn đối chiếu với nguồn ngoài; đó là cái giá của việc chấm nhanh và ít token.

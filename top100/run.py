@@ -12,6 +12,7 @@ import sys
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from itertools import zip_longest
 from zoneinfo import ZoneInfo
 
 from . import learn as L
@@ -34,10 +35,10 @@ ABOUT = re.compile(r"\b(ai|a\.i\.|agi|asi|llms?|gpt|chatgpt|openai|anthropic|cla
 def pacific(now): return now.astimezone(ZoneInfo("America/Los_Angeles")).date().isoformat() # hạn mức của Google tính lại lúc nửa đêm giờ Thái Bình Dương
 
 
-def portion(per_run, per_day, used, now, least):
-    """Phần được dùng trong lượt này: chia đều số còn lại của ngày cho các giờ còn lại, cho phép hơi trội vì có giờ GitHub bỏ lượt. Không chia thì vài giờ đầu ngày dùng hết, cả buổi sau không chấm được video nào."""
+def portion(per_run, per_day, used, now, least, push=1.3):
+    """Phần được dùng trong lượt này: chia đều số còn lại của ngày cho các giờ còn lại, cho phép hơi trội vì có giờ GitHub bỏ lượt. Không chia thì vài giờ đầu ngày dùng hết, cả buổi sau không chấm được video nào. push: bảng chưa đủ 100 video thì cho dùng nhanh hơn."""
     p = now.astimezone(ZoneInfo("America/Los_Angeles")); hours = 24 - p.hour - p.minute / 60
-    return int(min(per_run, max(least, 1.3 * max(0, per_day - used) / max(1, hours))))
+    return int(min(per_run, max(least, push * max(0, per_day - used) / max(1, hours))))
 
 
 class Run:
@@ -133,25 +134,30 @@ class Run:
         self.vids = vids; self.models = {i: {x["model"] for x in l} for i, l in seen.items()}; self.past = {i: [(x["a"], x["b"]) for x in l if x.get("b")] for i, l in seen.items()}
 
     def plan(self, wave):
-        """Tốn token vào đâu trong đợt này. Xem thêm: video có thể vào bảng mà điểm chưa đủ chắc. Xem lần đầu: video có từ 10 % cơ hội vào bảng trở lên."""
+        """Tốn token vào đâu trong đợt này. Xem thêm: video có thể vào bảng mà điểm chưa đủ chắc. Xem lần đầu: video có từ 10 % cơ hội vào bảng trở lên. Trả về theo thứ tự ưu tiên, hết hạn mức ở đâu thì dừng ở đó."""
         c = self.core; w = self.cfg.get("popularity", {}).get("weight", 0); ranked = R.order(self.table.values()); jobs = []; hope = lambda r: self.line is None or r["score"] + (.8 - w) * r["margin"] >= self.line
         for r in ranked:
             if r["status"] == "wait" and len(r["fair"]) < c["looks"] and self.vids[r["id"]]["tries"] < 4 and hope(r): jobs.append((r["id"], "again"))
         if wave: return jobs # các đợt sau trong cùng một lượt chỉ lo cho xong những video đang dở
         fresh = [i for i in self.fresh if self.vids[i]["tries"] < 4]; room = max(c["fresh"], int(1.2 * R.SIZE) - len(self.table)); by = sorted(fresh, key=lambda i: (-(self.fresh[i][0] + self.fresh[i][2]), i)); good = [i for i in by if self.fresh[i][1] >= .1]; poor = [i for i in by if self.fresh[i][1] < .1]
         self.done["skipped"] = len(poor); luck = random.Random(self.now.isoformat()[:13]); n = min(len(poor), max(1, min(room, len(good)) // 10)) # thỉnh thoảng vẫn xem vài video học trò chê, để biết nó có chê nhầm không
-        jobs += [(i, "fresh") for i in good[:room - n]] + [(i, "explore") for i in luck.sample(poor, n)]
+        new = [(i, "fresh") for i in good[:room - n]]; new[5:5] = [(i, "explore") for i in luck.sample(poor, n)]; check = []
         if self.line is not None: # mỗi giờ soát lại vài video trong bảng bằng một giám khảo mới, để số đo sai số luôn là số thật
-            jobs += [(r["id"], "audit") for r in sorted((r for r in ranked[:R.SIZE] if r["status"] == "main" and len(r["fair"]) < c["looks"]), key=lambda r: (len(r["fair"]), r["judged"], r["id"]))[:c["audit"]]]
-        return jobs
+            check = [(r["id"], "audit") for r in sorted((r for r in ranked[:R.SIZE] if r["status"] == "main" and len(r["fair"]) < c["looks"]), key=lambda r: (len(r["fair"]), r["judged"], r["id"]))[:c["audit"]]]
+        # Hạn mức không đủ cho tất cả thì chia đôi: một phần soát và chấm thêm video cũ, một phần xem video mới. Dồn hết cho một bên thì bên kia bị bỏ đói nhiều giờ liền.
+        old = check + jobs; return [x for two in zip_longest(old, new) for x in two if x]
+
+    def full(self): return sum(r["status"] == "main" for r in self.table.values()) >= R.SIZE
 
     def look(self, jobs, wave):
         """Một đợt chấm. Lô được xáo trộn mỗi đợt để điểm không dính vào video đứng cạnh; mỗi video đổi đoạn xem và đổi mô hình so với các lượt trước của nó."""
-        c = self.core; left = self.ai.left() if self.line is None or len(self.table) < R.SIZE else portion(10 ** 6, self.ai.video_daily, self.store.used(self.ai.day, "video"), self.now, 600) - self.ai.spent["giây"]; keep = []
+        c = self.core; left = self.ai.left(); keep = []
+        if self.line is not None: left = min(left, portion(10 ** 6, self.ai.video_daily, self.store.used(self.ai.day, "video") - self.ai.spent["giây"], self.now, 270, 1.3 if self.full() else 4) - self.ai.spent["giây"])
         for i, why in jobs:
             sec = min(c["seconds"], self.vids[i]["seconds"])
             if left < sec: break
             left -= sec; keep.append((i, why))
+        if len(keep) < len(jobs): self.log(f"  Phần xem video của giờ này chỉ đủ {len(keep)} trong {len(jobs)} lượt")
         bare = [i for i, _ in keep if i not in self.nums] # điểm có tính sức hút nên phải có số liệu trước đã
         if bare:
             try:
@@ -159,8 +165,13 @@ class Run:
             except (NoQuota, Refused, Lost) as e: self.log(f"Chưa lấy được số lượt xem: {e}")
         kinds = {}; luck = random.Random(f"{self.now.isoformat()}{wave}")
         for i, why in keep: n = len(self.table[i]["fair"]) if i in self.table else 0; kinds.setdefault((n == 0, "judge" if n >= 2 and self.table[i]["spread"] > S.GAP else "read", tuple(sorted(self.models.get(i, ())))), []).append((i, why, n))
-        lots = []
-        for (first, role, used), x in kinds.items(): luck.shuffle(x); lots += [(first, role, used, x[k:k + c["batch"]], c["seconds"]) for k in range(0, len(x), c["batch"])]
+        lots = []; rest = {}
+        for (first, role, used), x in kinds.items():
+            luck.shuffle(x); n = len(x) // c["batch"] * c["batch"]; lots += [(first, role, used, x[k:k + c["batch"]], c["seconds"]) for k in range(0, n, c["batch"])]
+            if x[n:]: rest.setdefault((first, role), []).append((used, x[n:]))
+        for (first, role), l in rest.items(): # các nhóm lẻ gộp lại cho đủ lô, vì phần lời dặn tốn như nhau dù hỏi một hay năm video; lô gộp chỉ tránh mô hình mà mọi video trong lô đều đã gặp
+            one = [(used, y) for used, x in sorted(l, key=lambda z: z[0]) for y in x]
+            for k in range(0, len(one), c["batch"]): part = one[k:k + c["batch"]]; lots.append((first, role, tuple(sorted(set.intersection(*(set(u) for u, _ in part)))), [y for _, y in part], c["seconds"]))
         got = 0; bad = ""
         for turn in range(3): # lô nào có video không mở được thì hỏi riêng từng video; riêng vẫn không được thì chấm qua chữ và ghi rõ là chưa xem
             if not lots: break
