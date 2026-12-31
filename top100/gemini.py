@@ -3,7 +3,7 @@ import json
 import re
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-from .net import Lost, Refused
+from .net import hide, Lost, Refused
 
 API = "https://generativelanguage.googleapis.com/v1beta/"
 
@@ -74,7 +74,7 @@ class Gemini:
         Hỏi nhiều câu cùng lúc, chia đều cho các mô hình nhẹ vì mỗi mô hình có hạn mức mỗi phút riêng. jobs: [(lời hỏi, khuôn, clips)].
         Trả về [(dữ liệu, mô hình)] đúng thứ tự; câu nào không xong thì là (None, lý do). Kho dữ liệu chỉ được đụng tới ở luồng chính.
         """
-        out = [(None, "chưa hỏi")] * len(jobs); todo = [(i, 0, ()) for i in range(len(jobs))]; going = {}; rested = 0
+        out = [(None, "chưa hỏi")] * len(jobs); todo = [(i, 0, ()) for i in range(len(jobs))]; going = {}; rested = 0; odd = {}; tired = {}
         with ThreadPoolExecutor(workers) as pool:
             while todo or going:
                 while todo and len(going) < workers:
@@ -99,11 +99,12 @@ class Gemini:
                         if e.code == 429 and ("PerDay" in e.body or "per day" in e.body.lower()) and not jobs[i][2]: self.store.use(self.day, "het:" + m)
                         elif e.code == 429: w = re.search(r'"retryDelay":\s*"(\d+(?:\.\d+)?)s"', e.body); self.off[m] = self.clock() + min(65, float(w[1]) + 1 if w else 20)
                         elif e.code == 404: self.store.use(self.day, "het:" + m)
-                        elif e.code >= 500: self.off[m] = self.clock() + 150
+                        elif e.code >= 500: tired[m] = tired.get(m, 0) + 1; self.off[m] = self.clock() + min(60, 10 * tired[m]) # quá tải thường qua nhanh: nghỉ ngắn, lặp lại thì nghỉ dài dần
                         else: out[i] = (None, why); continue # hỏi lại cũng vậy: video trong lô không mở được, hoặc khoá hỏng
                     except (Blocked, ValueError, KeyError) as e: why = f"trả lời không dùng được: {e}"[:200]
-                    out[i] = (None, why)
-                    if n < 3: todo.append((i, n, (*bad, m)))
+                    out[i] = (None, why); k = f"{m}: {hide(why)[:60]}"; odd[k] = odd.get(k, 0) + 1
+                    if n < 4: todo.append((i, n, (*bad, m)))
+        for k, n in odd.items(): self.log(f"  {n} lần phải hỏi lại, {k}")
         return out
 
     def ask(self, role, prompt, schema, now, video=None, think="low", skip=(), viet=False):

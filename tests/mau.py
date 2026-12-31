@@ -12,19 +12,21 @@ TOPIC = ["repos", "agi", "research", "robotics", "benchmark", "coding", "models"
 SHAPE = ["repo", "interview", "paper", "demo", "comparison", "tutorial", "interview", "lecture", "opinion", "tips"]
 
 
-def make(out, hours=5, n=26, now=NOW):
+def make(out, hours=5, n=40, now=NOW):
     r = random.Random(7); start = now - timedelta(hours=hours - 1); all_ = []
     for k in range(1, n + 1):
         i, v = vid(k, f"{TITLES[k % 10]} (mẫu {k})", seconds=r.choice([420, 1100, 2300, 3900, 6100]), age=r.choice([1, 2, 5, 12, 30]), score=(r.randint(62, 95), r.randint(62, 95)), topics=[TOPIC[k % 10]], format=SHAPE[k % 10], shelf=r.choice(["news", "fast", "slow"]))
         if k % 9 == 0: v["facts"] = "unclear"
         if v["format"] == "interview": v["guests"] = [["Dario Amodei", "Demis Hassabis", "Fei-Fei Li"][k % 3]]; v["type"], v["facts"] = ("insider", "unclear") if k % 4 == 1 else ("fact", v.get("facts", "supported"))
         if v["format"] == "repo": v["repos"] = ["mau/agent-kit", "mau/skill-box"]
-        v["lang"] = "vi" if k % 10 == 8 else "en"; v["score"] = (v["score"][0], max(50, min(97, v["score"][0] + r.choice([-13, -6, -3, 2, 4, 8])))); all_.append((i, v))
-    w = World(all_[:n // 3]); w.readmes = {"mau/agent-kit": "Bộ công cụ mẫu để dựng AI Agent (repo không có thật).", "mau/skill-box": "Bộ skill mẫu (repo không có thật)."}; cfg = {**CFG, "triage_batches": 1}; limit = M.LIMIT; M.LIMIT = 1e9
+        if k % 7: v["views"] = int(10 ** r.uniform(3, 6.3)); v["comments"] = None if k % 5 == 0 else v["views"] // r.choice([60, 200, 900])
+        v["glance"] = r.randint(45, 90); v["lang"] = "vi" if k % 10 == 8 else "en"; v["score"] = (v["score"][0], max(50, min(97, v["score"][0] + r.choice([-13, -6, -3, 2, 4, 8])))); all_.append((i, v))
+    w = World(all_[:26 // 3]); w.readmes = {"mau/agent-kit": "Bộ công cụ mẫu để dựng AI Agent (repo không có thật).", "mau/skill-box": "Bộ skill mẫu (repo không có thật)."}; cfg = {**CFG, "triage_batches": 1, "popularity": {"weight": .1, "views": .5, "comments": .25, "live": .25}, "quick": {"clips": 2, "seconds": 45, "batch": 5, "per_run": 100, "per_hour": 10, "minutes_per_day": 160}}; limit = M.LIMIT; M.LIMIT = 1e9
     try:
         for h in range(hours):
             if h == 2: all_[1][1]["privacy"] = "private"
-            assert M.update(out, cfg, w, {"gemini": "k", "youtube": "k"}, start + timedelta(hours=h), lambda s: None) == "ok"; w.videos.update(all_[:n // 3 + (h + 1) * 5])
+            if h == hours - 1: cfg = {**cfg, "limits": {**cfg["limits"], "ai_calls_per_run": 32}}; w.videos.update(all_) # lượt cuối chỉ kịp đọc kỹ vài video, nên có cả danh sách điểm nhanh
+            assert M.update(out, cfg, w, {"gemini": "k", "youtube": "k"}, start + timedelta(hours=h), lambda s: None) == "ok"; w.videos.update(all_[:26 // 3 + (h + 1) * 5])
     finally: M.LIMIT = limit
 
 

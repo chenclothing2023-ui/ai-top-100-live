@@ -147,7 +147,7 @@
   "Ollama Docs": "https://docs.ollama.com/llms.txt"
  },
  "popularity": {"weight": 0.1, "views": 0.5, "comments": 0.25, "live": 0.25},
- "quick": {"clips": 2, "seconds": 45, "batch": 5, "per_run": 100, "per_hour": 10, "minutes_per_day": 160},
+ "quick": {"clips": 2, "seconds": 45, "batch": 5, "per_run": 100, "per_hour": 2, "minutes_per_day": 160},
  "live": ["artificial intelligence", "OpenAI", "AI agents", "Claude AI", "Gemini AI", "AI conference"],
  "limits": {
   "youtube_units_per_day": 9000,

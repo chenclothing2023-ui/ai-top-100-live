@@ -38,7 +38,7 @@ def portion(per_run, per_day, used, now, least):
 
 
 class Run:
-    def __init__(self, store, yt, ai, facts, cfg, now, log): self.store, self.yt, self.ai, self.facts, self.cfg, self.now, self.log, self.bad, self.worked = store, yt, ai, facts, cfg, now, log, [], False; self.start = ai.clock(); self.fresh = 0
+    def __init__(self, store, yt, ai, facts, cfg, now, log): self.store, self.yt, self.ai, self.facts, self.cfg, self.now, self.log, self.bad, self.worked = store, yt, ai, facts, cfg, now, log, [], False; self.start = ai.clock(); self.fresh = 0; self.gap = None
 
     def step(self, name, f):
         """Một bước hỏng thì ghi lại rồi làm tiếp bước sau; hỏng hết thì cả lượt coi như thất bại và bảng cũ được giữ."""
@@ -52,9 +52,9 @@ class Run:
         turn = int(self.now.timestamp() // 3600); got = find(self.yt, self.cfg, self.now, turn, self.log); new = [i for i in got if self.store.video(i) is None]
         self.store.do("update videos set state = 'live' where state = 'skip' and why = 'đang hoặc sắp phát trực tiếp'")
         # Mỗi giờ lấy lại số liệu của video đang phát, video trong bảng và video xếp đầu hàng chờ; còn chỗ thì tới video lâu chưa xem lại. 50 video chỉ tốn một đơn vị hạn mức
-        first = [r["id"] for r in self.store.q("select id from videos where state = 'live' limit 100")] + [r["video"] for r in self.store.q("select video from results")] + [r["id"] for r in self.store.q("select id from videos where state in ('reading', 'read', 'triaged') order by priority desc limit 120")]
+        first = [r["id"] for r in self.store.q("select id from videos where state = 'live' limit 100")] + [r["video"] for r in self.store.q("select video from results")] + [r["id"] for r in self.store.q("select v.id from videos v join quick k on k.video = v.id where v.state in ('reading', 'read', 'triaged') order by v.priority desc limit 200")] + [r["id"] for r in self.store.q("select id from videos where state in ('reading', 'read', 'triaged') order by priority desc limit 120")]
         rest = [r["id"] for r in self.store.q("select id from videos where state in ('done', 'reading', 'triaged') order by checked limit 100")]
-        old = list(dict.fromkeys(first + rest))[:400]; info = self.yt.details(new + old, self.now); n = 0; self.worked = True
+        old = list(dict.fromkeys(first + rest))[:500]; info = self.yt.details(new + old, self.now); n = 0; self.worked = True
         for i in new:
             v = info.get(i)
             if v is None: continue
@@ -126,6 +126,10 @@ class Run:
         top = self.store.q("select * from videos where state = 'triaged' and tries < 4 order by priority desc limit ?", room); known = self.store.one("select count(*) n from quick k join videos v on v.id = k.video where v.state = 'triaged'")["n"]; first = known < room / 2
         rows = [v for v in top if v["id"] not in have][:c["per_run"] if first else c["per_hour"]] # đã đủ một bảng điểm nhanh thì mỗi giờ chỉ thêm vài video mới nổi bật, phần còn lại dành cho đọc kỹ
         if not rows: return
+        known = self.store.stats(); bare = [v["id"] for v in rows if v["id"] not in known] # điểm nhanh cũng tính sức hút, nên phải có số liệu trước đã
+        try:
+            for v in self.yt.details(bare, self.now).values(): self.store.count(v, self.now)
+        except (NoQuota, Refused, Lost) as e: self.log(f"Chưa lấy được số lượt xem: {e}")
         left = min(c["minutes_per_day"] * 60 - self.store.used(self.ai.day, "luot"), self.ai.video_daily - self.store.used(self.ai.day, "video")); watch = rows[:max(0, int(left // sec))]; lots = [watch[k:k + c["batch"]] for k in range(0, len(watch), c["batch"])]
         job = lambda lot, see=True: quick_job(lot, c["clips"], c["seconds"], see); got = 0; missed = rows[len(watch):]; why = ""
         for see in (True, False): # đoạn video nào không mở được thì chấm theo tiêu đề và mô tả, và ghi rõ là chưa xem
@@ -142,10 +146,17 @@ class Run:
         self.order(); self.fresh = got if first else 0
         self.log(f"Chấm nhanh {got} trong {len(rows)} video, {self.ai.clock() - began:.0f} giây" + (f". Còn sót: {hide(why)[:200]}" if why else ""))
 
+    def lean(self):
+        """Điểm nhanh thường lệch bao nhiêu so với điểm chấm kỹ của chính những video ấy. Đủ tám video so được thì chỉnh theo trung vị, để điểm nhanh không hứa hẹn quá mức."""
+        if self.gap is None:
+            q = self.store.quicks(); d = sorted(r["q"] - q[r["id"]]["q"] for r in self.store.results() if r["id"] in q); n = len(d)
+            self.gap = max(-20, min(20, (d[n // 2] + d[(n - 1) // 2]) / 2)) if n >= 8 else 0
+            if n: self.log(f"So điểm nhanh với điểm chấm kỹ của {n} video: lệch trung vị {(d[n // 2] + d[(n - 1) // 2]) / 2:+.1f}" + ("" if n >= 8 else ", chưa đủ tám video nên chưa chỉnh"))
+        return self.gap
     def pull(self, stats, published): return S.popularity(stats, S.when(published), self.now, self.cfg.get("popularity", {})) if published else None
     def fast(self, k, v, h):
         """Điểm nhanh theo đúng công thức chính, nhưng chưa có kiểm chứng và chưa có điểm phạt."""
-        return round(S.rank_score(k["q"], S.freshness(k["shelf"], S.when(v["published"]), self.now), S.match(k, self.cfg["interests"]), 0, h, self.cfg.get("popularity", {}).get("weight", 0)), 2)
+        return round(S.rank_score(k["q"] + self.lean(), S.freshness(k["shelf"], S.when(v["published"]), self.now), S.match(k, self.cfg["interests"]), 0, h, self.cfg.get("popularity", {}).get("weight", 0)), 2)
 
     # ---- Đọc và chấm
     def queue(self):

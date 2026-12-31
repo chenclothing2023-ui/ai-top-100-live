@@ -40,6 +40,12 @@ Bằng chứng dưới 60 hoặc độ tin cậy dưới 70 % thì nằm ở dan
 
 Hai lượt cho điểm giống nhau **không** chứng tỏ điểm đúng: trong độ tin cậy, độ nhất quán chỉ chiếm 15 %, phần kiểm chứng với nguồn ngoài chiếm 55 %, phần video đã đọc được chiếm 30 %.
 
+### Điểm nhanh
+
+- Lượt đầu tiên chấm nhanh đủ một bảng (tối đa 100 video, `quick.per_run`), sau đó mỗi giờ thêm vài video mới nổi bật (`quick.per_hour`), vì xem lướt cũng dùng chung số phút video mỗi ngày với đọc kỹ.
+- Đo thật ngày 31/12/2026 với khoá miễn phí: 95 video trong 184 giây, video nào cũng được xem 67 tới 90 giây.
+- Điểm nhanh chưa đối chiếu nguồn, chưa có điểm phạt nên thường cao hơn điểm chấm kỹ. Có từ tám video chấm cả hai cách trở lên thì máy tự chỉnh điểm nhanh theo độ lệch trung vị, và ghi độ lệch vào nhật ký.
+
 ### Sức hút H: lượt xem, bình luận, người xem trực tiếp
 
 - H từ 0 tới 100, tính theo bậc mười từ số công khai của YouTube, lấy lại mỗi giờ. Lượt xem chiếm một nửa (nửa theo tổng, nửa theo mỗi ngày, để video mới không thua thiệt), bình luận một phần tư, số người xem trực tiếp cùng lúc một phần tư. Con số nào không có thì chia lại cho các con số còn lại. Không có số nào thì phần của H lấy theo Q, không lợi cũng không thiệt.

@@ -118,7 +118,7 @@ const MOC=[["1h","1 giờ"],["24h","24 giờ"],["7d","7 ngày"],["30d","30 ngày
 const NGU={en:"Tiếng Anh",vi:"Tiếng Việt"};
 let D=null,TT=null,bang="live",moc="1h",mo=null,loc={cty:"",ng:"",cd:"",ngu:"",dai:"",diem:""};
 function e(t,p,...c){const x=document.createElement(t);for(const k in p||{}){if(k==="class")x.className=p[k];else if(k.startsWith("on"))x[k]=p[k];else if(p[k]!=null&&p[k]!==false)x.setAttribute(k,p[k]===true?"":p[k])}for(const y of c.flat())if(y!=null&&y!==false)x.append(y);return x}
-const so=(n,k=1)=>Number(n).toLocaleString("vi-VN",{minimumFractionDigits:k,maximumFractionDigits:k});
+const so=(n,k=1)=>Number(n).toLocaleString("vi-VN",{minimumFractionDigits:k,maximumFractionDigits:k}).replace(/^-(?=[0,]+$)/,"");
 const gio=(s,o)=>new Date(s).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh",...o}).replaceAll("-","/");
 const luc=s=>gio(s,{hour:"2-digit",minute:"2-digit"})+" ngày "+gio(s,{day:"2-digit",month:"2-digit"});
 const ngay=s=>gio(s,{day:"2-digit",month:"2-digit",year:"numeric"});
@@ -141,7 +141,7 @@ function the(v,n){
  return e("li",null,e("button",{class:"the","aria-current":mo===v.id?"true":null,onclick:()=>so_bo?window.open("https://www.youtube.com/watch?v="+v.id,"_blank","noopener"):xem(v.id)},
   e("span",{class:"hang"},xep?[e("b",null,v.rank),bd(v.moves[moc])]:nhanh&&Number.isInteger(n)?[e("b",null,n+1),e("span",{class:"bd"},v.reading?"đang đọc":"nhanh")]:e("span",{class:"bd"},so_bo?(v.reading?"đang đọc":"sơ bộ"):"chờ")),
   anh(v),
-  e("span",null,e("span",{class:"td"},v.title),e("span",{class:"phu"},(khach(v)?khach(v)+" · ":"")+v.channel+" · "+ngay(v.published)),luot(v.stats)?e("span",{class:"phu"},luot(v.stats)):null,
+  e("span",null,e("span",{class:"td"},v.title),e("span",{class:"phu"},(khach(v)?khach(v)+" · ":"")+v.channel+" · "+ngay(v.published)),luot(v.stats)?e("span",{class:"phu",style:"display:block"},luot(v.stats)):null,
    nhanh?e("span",{class:"diem"},e("b",null,so(v.score)),e("span",{class:"bac "+v.tier},v.tier),v.watched?"Xem lướt "+v.watched+" giây":"Chỉ dựa trên tiêu đề và mô tả"):so_bo?e("span",{class:"diem"},"Đoán sơ bộ khoảng "+v.guess+" điểm"):e("span",{class:"diem"},e("b",null,so(v.score)),e("span",{class:"bac "+v.tier},v.tier),"Tin cậy "+Math.round(v.confidence)+" %")),
   e("span",{class:"ly"},so_bo?v.why:v.headline)))}
 function hop(v){

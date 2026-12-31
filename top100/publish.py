@@ -48,7 +48,7 @@ def publish(data, store, cfg, now, rows, wait, out, twins, wrong, bad, run):
         alt = better(r, rows); d["better"] = alt; d["history"] = store.history(r["id"], now); d["scores"] = [[x["at"], x["q"], x["conf"], x["why"]] for x in store.q("select * from score_log where video = ? order by at", r["id"])][-40:]
         d["same_as_this"] = [i for i, k in twins.items() if k == r["id"]]; write(os.path.join(data, "video", r["id"] + ".json"), {"v": VERSION, "updated": now.isoformat(), **d}); keep.add(r["id"] + ".json")
     guess, quick, stats = [], store.quicks(), store.stats()
-    for v in store.q("select * from videos where state in ('triaged', 'reading', 'read') order by priority desc limit 400"):
+    for v in store.q("select * from videos where state in ('triaged', 'reading', 'read') and id in (select video from quick) order by priority desc limit 400") + store.q("select * from videos where state in ('triaged', 'reading', 'read') and id not in (select video from quick) order by priority desc limit 40"):
         t = json.loads(v["triage"] or "{}"); k = quick.get(v["id"]); n = stats.get(v["id"])
         g = {x: v[x] for x in ("id", "title", "channel", "thumb", "seconds", "published", "lang")} | {"reading": v["state"] != "triaged", "stats": n, "quick": bool(k)}
         if k: r = run.fast(k, v, run.pull(n, v["published"])); g |= {"guess": round(r), "score": r, "tier": S.tier(r), "why": k["headline"][:260], "format": k["format"], "watched": k["seconds"], "criteria": k["criteria"], "tags": {x: k[x] for x in ("topics", "companies", "people")}}
