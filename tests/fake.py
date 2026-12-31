@@ -1,5 +1,6 @@
 """Máy chủ giả cho kiểm thử: YouTube, Gemini và GitHub. Không gọi mạng thật."""
 import json
+import random
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -47,7 +48,7 @@ class World(Net):
         if what == "playlistItems":
             ch = "Kênh A" if p["playlistId"].endswith("a" * 22) else "Kênh B"; return {"etag": "e", "items": [{"contentDetails": {"videoId": i, "videoPublishedAt": v["published"]}} for i, v in self.videos.items() if v["channel"] == ch]}
         if what == "search": return {"etag": "s", "items": [{"id": {"videoId": i}} for i, v in self.videos.items() if v["channel"] not in ("Kênh A", "Kênh B")]}
-        def item(i, v): h, m, s = v["seconds"] // 3600, v["seconds"] % 3600 // 60, v["seconds"] % 60; return {"id": i, "snippet": {"title": v["title"], "channelTitle": v["channel"], "channelId": "UCx", "publishedAt": v["published"], "defaultAudioLanguage": v["lang"], "description": v["descr"], "liveBroadcastContent": v["live"], "thumbnails": {"medium": {"url": f"https://i.ytimg.com/vi/{i}/mqdefault.jpg"}}}, "contentDetails": {"duration": f"PT{h}H{m}M{s}S"}, "status": {"privacyStatus": v["privacy"], "embeddable": v["embed"], "uploadStatus": "processed"}, "statistics": {k: str(v[a]) for k, a in (("viewCount", "views"), ("commentCount", "comments")) if v.get(a) is not None}, **({"liveStreamingDetails": {"concurrentViewers": str(v["watching"])}} if v.get("watching") else {})}
+        def item(i, v): h, m, s = v["seconds"] // 3600, v["seconds"] % 3600 // 60, v["seconds"] % 60; return {"id": i, "snippet": {"title": v["title"], "channelTitle": v["channel"], "channelId": "UCx", "publishedAt": v["published"], "defaultAudioLanguage": v["lang"], "description": v["descr"], "liveBroadcastContent": v["live"], "thumbnails": {"medium": {"url": f"https://i.ytimg.com/vi/{i}/mqdefault.jpg"}}}, "contentDetails": {"duration": f"PT{h}H{m}M{s}S"}, "status": {"privacyStatus": v["privacy"], "embeddable": v["embed"], "uploadStatus": "processed"}, "statistics": {k: str(v[a]) for k, a in (("viewCount", "views"), ("commentCount", "comments"), ("likeCount", "likes"), ("dislikeCount", "dislikes")) if v.get(a) is not None}, **({"liveStreamingDetails": {"concurrentViewers": str(v["watching"])}} if v.get("watching") else {})}
         return {"items": [item(i, self.videos[i]) for i in p["id"].split(",") if i in self.videos and self.videos[i]["privacy"] == "public"]}
 
     def of(self, t, k, other): return (self.by_title(t) or {}).get(k, other)
@@ -62,7 +63,24 @@ class World(Net):
                 kind = {"about_ai": "gardening" not in t, "shelf": v.get("shelf", "slow"), "format": v.get("format", "lecture"), "topics": v.get("topics", ["agents"]), "companies": ["OpenAI"], "people": ["Sam Altman"]} if "about_ai" in body["generationConfig"]["responseJsonSchema"]["properties"]["videos"]["items"]["properties"] else {}
                 out.append({"n": int(n), "note": f"Chỉ rõ cách làm từng bước của mục số {int(v['id'][3:])}, có số liệu thật", **kind, **{c: s for c in "AKINUETO"}, "flaws": v.get("flaws", [])})
             return {"videos": out}
+        if "compact factual profiles" in text: # lập hồ sơ: sức mạnh của video giấu trong bằng chứng để trọng tài giả đọc được
+            self.films = getattr(self, "films", []); out = []; clips = {}
+            for p in parts:
+                if "text" in p and p is not parts[-1]: at = int(re.match(r"Video (\d+), clip", p["text"])[1])
+                if "fileData" in p: clips.setdefault(at, []).append(p["videoMetadata"]); self.films.append(p["fileData"]["fileUri"][-11:])
+            for n, t in re.findall(r"(?m)^Video (\d+): <<<(.*?)>>>", text):
+                v = self.by_title(t); k = len(clips[int(n)]); s = v.get("true", 50); w = f"subject{int(v['id'][3:])}"
+                out.append({"n": int(n), "english": v.get("spoken", "en") == "en", "about_ai": "gardening" not in t, "reused": v.get("reused", False), "topic": f"{w} shown", "claims": [f"{w} beats {w}x in {w}y", f"{w} costs {w}z"], "evidence": [] if v.get("empty") else [{"c": min(k, c), "kind": "data", "text": f"measures level {round(s * 10)} with {w} run {c}"} for c in (1, 2, 3)] + [{"c": 9, "kind": "demo", "text": "đoạn không có thật"}], "novel": f"{w} is new", "value": "usable", "limits": "one test", "why": f"Có số đo thật về chủ đề số {int(v['id'][3:])}"})
+            return {"videos": out}
+        if "You are the referee" in text:
+            out = []; r = random.Random(text); self.asked = getattr(self, "asked", []) + [text]; self.lots2 = getattr(self, "lots2", []) + [text.count("=== match_id")]
+            for i, a, b in re.findall(r"=== match_id (\d+)\n(\[A\].*?)\n(\[B\].*?)(?=\n\n=== |\Z)", text, re.S):
+                x, y = (int(re.search(r"level (\d+)", z)[1]) / 10 for z in (a, b)); crit = []
+                for _ in range(6): d = x - y + r.gauss(self.lean, self.shake); crit.append("A" if d > 2 else "B" if d < -2 else "T")
+                win = "A" if crit.count("A") >= crit.count("B") else "B"
+                d = {"match_id": int(i), "criteria": crit, "evidence": [f"{win}01"], "reason": f"{win} có số đo rõ ràng hơn hẳn bên kia"}; out.append(self.odd(d) if self.odd else d)
+            return {"matches": [d for d in out if d]}
         if "videos" in keys: return {"videos": [{"n": int(n), "about_ai": "cooking" not in t, "k": self.of(t, "k", 70), "i": 60, "u": self.of(t, "u", 60), "hype": 10, "topics": self.of(t, "topics", ["agents"]), "format": self.of(t, "format", "lecture"), "guest": (self.of(t, "guests", []) + [""])[0], "why": "có vẻ đáng xem"} for n, t in re.findall(r"(?m)^(\d+)\. <<<(.*?)>>>", text)]}
         raise AssertionError(keys)
-    habit = {}
+    habit = {}; lean, shake, odd = 0, 3, None # trọng tài giả: thiên về bên đứng trước, độ run tay, và cách làm sai
     def turn(self, i): self.turns = getattr(self, "turns", {}); self.turns[i] = self.turns.get(i, -1) + 1; return self.turns[i]

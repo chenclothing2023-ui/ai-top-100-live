@@ -63,7 +63,7 @@ class YouTube:
                 out[i["id"]] = {"id": i["id"], "title": s.get("title", ""), "channel": s.get("channelTitle", ""), "channel_id": s.get("channelId", ""), "published": s.get("publishedAt", ""),
                     "seconds": seconds(i.get("contentDetails", {}).get("duration")), "lang": (s.get("defaultAudioLanguage") or s.get("defaultLanguage") or "").split("-")[0].lower(), "descr": s.get("description", "")[:3000],
                     "thumb": (th.get("medium") or th.get("high") or th.get("default") or {}).get("url", ""), "live": s.get("liveBroadcastContent", "none") != "none",
-                    "views": number(n.get("viewCount")), "comments": number(n.get("commentCount")), "watching": number(on.get("concurrentViewers")),
+                    "views": number(n.get("viewCount")), "comments": number(n.get("commentCount")), "likes": number(n.get("likeCount")), "dislikes": number(n.get("dislikeCount")), "watching": number(on.get("concurrentViewers")),
                     "ok": st.get("privacyStatus", "public") == "public" and st.get("embeddable", True) and st.get("uploadStatus", "processed") in ("processed", "uploaded")}
         return out
 
@@ -90,6 +90,11 @@ def find(yt, cfg, now, turn, log):
         try:
             for i in yt.search(cfg["live"][turn // 3 % len(cfg["live"])], now, order="viewCount", live=True): got.setdefault(i, "đang phát trực tiếp")
         except (NoQuota, Refused, Lost) as e: log(f"Tìm buổi phát trực tiếp: {e}")
+    more = (cfg.get("arena") or {}).get("queries") or []
+    if more and turn % 2 == 0: # hai giờ một lần tìm cho đấu trường, không giới hạn ngày đăng nên gặp cả video cũ
+        try:
+            for i in yt.search(more[turn // 2 % len(more)], now): got.setdefault(i, "đấu trường")
+        except (NoQuota, Refused, Lost) as e: log(f"Tìm cho đấu trường: {e}")
     who, long = person(cfg, turn)
     if who:
         try:

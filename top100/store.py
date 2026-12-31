@@ -20,6 +20,15 @@ create index if not exists s_video on snap_rows(video, at);
 create table if not exists board(video text primary key, first_in text, last_in text, hours real default 0, best int, best_at text);
 create table if not exists used(day text, what text, n real, primary key(day, what));
 create table if not exists cache(key text primary key, tag text, body text, at text);
+create table if not exists profiles(video text primary key, json text, state text, tries int default 0, tokens int, model text, at text);
+create table if not exists elo(video text primary key, elo real, base real, games int default 0, w int default 0, d int default 0, l int default 0, active int default 0, joined text, last text);
+create table if not exists cups(id integer primary key, started text, ended text, rounds int, n int);
+create table if not exists entries(cup int, video text, points real default 0, bye int default 0, primary key(cup, video));
+create table if not exists matches(id integer primary key, cup int, round int, a text, b text, state text, flip int, json text, result real, ea real, eb real, delta real, tries int default 0, at text, unique(cup, round, a), unique(cup, round, b));
+create index if not exists m_a on matches(a, at); create index if not exists m_b on matches(b, at); create index if not exists m_state on matches(state);
+create table if not exists arena_snaps(at text, video text, rank int, elo real, primary key(at, video));
+create table if not exists arena_runs(at text primary key, json text);
+create table if not exists notes(k text primary key, v text);
 create table if not exists runs(at text primary key, end text, ok int, note text);
 create table if not exists lease(id int primary key check(id = 1), owner text, until text);
 """
@@ -28,6 +37,9 @@ create table if not exists lease(id int primary key check(id = 1), owner text, u
 class Store:
     def __init__(self, path):
         self.db = sqlite3.connect(path, timeout=20, isolation_level=None); self.db.row_factory = sqlite3.Row; self.db.executescript(SCHEMA)
+        has = {r["name"] for r in self.q("pragma table_info(stats)")}
+        for k in ("likes", "dislikes"):
+            if k not in has: self.db.execute(f"alter table stats add column {k} int")
 
     def q(self, sql, *a): return self.db.execute(sql, a).fetchall()
     def one(self, sql, *a): return self.db.execute(sql, a).fetchone()
@@ -48,6 +60,10 @@ class Store:
     def used(self, day, what): r = self.one("select n from used where day = ? and what = ?", day, what); return r["n"] if r else 0
     def use(self, day, what, n=1): self.do("insert into used values(?, ?, ?) on conflict(day, what) do update set n = n + excluded.n", day, what, n)
     def cached(self, key): return self.one("select * from cache where key = ?", key)
+    def note(self, k, v=None):
+        """Một ô nhớ nhỏ. Không đưa v thì đọc ra."""
+        if v is None: r = self.one("select v from notes where k = ?", k); return json.loads(r["v"]) if r else None
+        self.do("insert or replace into notes values(?, ?)", k, json.dumps(v)); return v
     def keep(self, key, tag, body, at): self.do("insert or replace into cache values(?, ?, ?, ?)", key, tag, body, at.isoformat())
 
     # ---- Video
@@ -65,8 +81,8 @@ class Store:
     def count(self, v, now):
         """Số liệu công khai của YouTube, giữ nguyên như nhận được. Người xem trực tiếp thì giữ mức cao nhất từng đo, vì phát xong là YouTube không cho biết nữa."""
         if v.get("views") is None and not v.get("watching"): return
-        self.do("insert into stats values(?, ?, ?, ?, ?) on conflict(video) do update set views = excluded.views, comments = excluded.comments, live = max(coalesce(live, 0), excluded.live), at = excluded.at", v["id"], v.get("views"), v.get("comments"), v.get("watching") or 0, now.isoformat())
-    def stats(self): return {r["video"]: {"views": r["views"], "comments": r["comments"], "live": r["live"] or None, "at": r["at"]} for r in self.q("select * from stats")}
+        self.do("insert into stats(video, views, comments, live, at, likes, dislikes) values(?, ?, ?, ?, ?, ?, ?) on conflict(video) do update set views = excluded.views, comments = excluded.comments, live = max(coalesce(live, 0), excluded.live), at = excluded.at, likes = excluded.likes, dislikes = excluded.dislikes", v["id"], v.get("views"), v.get("comments"), v.get("watching") or 0, now.isoformat(), v.get("likes"), v.get("dislikes"))
+    def stats(self): return {r["video"]: {"views": r["views"], "comments": r["comments"], "live": r["live"] or None, "likes": r["likes"], "dislikes": r["dislikes"], "at": r["at"]} for r in self.q("select * from stats")}
     def looks(self):
         """Mọi lượt chấm, theo video và theo thứ tự chấm."""
         out = {}

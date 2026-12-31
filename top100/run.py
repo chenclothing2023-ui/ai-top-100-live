@@ -13,12 +13,13 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
-from zoneinfo import ZoneInfo
 
 from . import learn as L
 from . import ranking as R
 from . import scoring as S
+from .arena import Arena
 from .gemini import Gemini
+from .hours import pacific, portion
 from .judge import TRIAGE, TRIAGE_ASK, fold, look_job, place, triage_text, useful
 from .net import Lost, Net, Refused, hide
 from .publish import publish, trouble
@@ -32,19 +33,10 @@ ABOUT = re.compile(r"\b(ai|a\.i\.|agi|asi|llms?|gpt|chatgpt|openai|anthropic|cla
                    r"alignment|superintelligence|artificial intelligence|model|prompt|rag|reasoning|benchmark|codex|cursor|mcp|notebooklm|ollama|n8n|antigravity|windsurf|langchain|hugging ?face|comfyui|midjourney|trí tuệ nhân tạo)\b", re.I)
 
 
-def pacific(now): return now.astimezone(ZoneInfo("America/Los_Angeles")).date().isoformat() # hạn mức của Google tính lại lúc nửa đêm giờ Thái Bình Dương
-
-
-def portion(per_run, per_day, used, now, least, push=1.3):
-    """Phần được dùng trong lượt này: chia đều số còn lại của ngày cho các giờ còn lại, cho phép hơi trội vì có giờ GitHub bỏ lượt. Không chia thì vài giờ đầu ngày dùng hết, cả buổi sau không chấm được video nào. push: bảng chưa đủ 100 video thì cho dùng nhanh hơn."""
-    p = now.astimezone(ZoneInfo("America/Los_Angeles")); hours = 24 - p.hour - p.minute / 60
-    return int(min(per_run, max(least, push * max(0, per_day - used) / max(1, hours))))
-
-
 class Run:
     def __init__(self, store, yt, ai, repos, cfg, now, log):
         self.store, self.yt, self.ai, self.repos, self.cfg, self.now, self.log, self.bad, self.worked = store, yt, ai, repos, cfg, now, log, [], False
-        self.start = ai.clock(); self.core = {"seconds": 45, "batch": 5, "fresh": 30, "looks": 5, "waves": 5, "audit": 2, "noise": 25.0, **cfg.get("core", {})}; self.done = {"fresh": 0, "again": 0, "audit": 0, "explore": 0, "text": 0, "skipped": 0, "seconds": 0.0}; self.table = {}
+        self.start = ai.clock(); self.core = {"seconds": 45, "batch": 5, "fresh": 30, "looks": 5, "waves": 5, "audit": 2, "noise": 25.0, **cfg.get("core", {})}; self.done = {"fresh": 0, "again": 0, "audit": 0, "explore": 0, "text": 0, "skipped": 0, "seconds": 0.0}; self.table = {}; self.scan = [0, 0.0]; self.arena = Arena(self)
 
     def step(self, name, f):
         """Một bước hỏng thì ghi lại rồi làm tiếp bước sau; hỏng hết thì cả lượt coi như thất bại và bảng cũ được giữ."""
@@ -61,7 +53,7 @@ class Run:
         last = self.store.last_snap(); ids = lambda sql: [r["id"] for r in self.store.q(sql)]
         first = ids("select id from videos where state = 'live' limit 100") + (list(self.store.rows_of(last)) if last else []) + ids("select id from videos where state in ('triaged', 'seen') order by priority desc limit 160")
         rest = ids("select id from videos where state in ('triaged', 'seen') order by checked limit 140")
-        old = list(dict.fromkeys(first + rest))[:500]; info = self.yt.details(new + old, self.now); n = 0; self.worked = True
+        old = list(dict.fromkeys(self.arena.roster() + first + rest))[:600]; t = self.ai.clock(); info = self.yt.details(new + old, self.now); n = 0; self.worked = True
         for i in new:
             v = info.get(i)
             if v is None: continue
@@ -76,7 +68,7 @@ class Run:
                 continue
             self.store.count(info[i], self.now)
             if diff == "changed": self.again(i, "tiêu đề hoặc thời lượng đổi")
-        self.log(f"Tìm thấy {len(got)} video, {len(new)} chưa từng thấy, {n} hợp lệ")
+        self.scan = [len(new) + len(old), self.ai.clock() - t]; self.log(f"Tìm thấy {len(got)} video, {len(new)} chưa từng thấy, {n} hợp lệ; rà soát {self.scan[0]} video trong {self.scan[1]:.1f} giây")
 
     def sort(self, v):
         """Video vừa gặp, hoặc buổi trực tiếp vừa phát xong: hợp lệ thì chờ sàng lọc, đang phát thì để đó đo số người xem, còn lại thì bỏ."""
@@ -94,7 +86,7 @@ class Run:
 
     def again(self, i, why):
         """Tiêu đề hay thời lượng đổi thì video có thể đã khác: bỏ các lượt chấm cũ, chấm lại từ đầu."""
-        self.store.do("delete from looks where video = ?", i); self.store.do("delete from results where video = ?", i); self.store.do("update videos set state = 'triaged', tries = 0 where id = ?", i); self.log(f"Chấm lại {i}: {why}")
+        self.store.do("delete from looks where video = ?", i); self.store.do("delete from results where video = ?", i); self.store.do("delete from profiles where video = ?", i); self.store.do("update videos set state = 'triaged', tries = 0 where id = ?", i); self.log(f"Chấm lại {i}: {why}")
 
     # ---- Đoán trước video nào đáng xem, chỉ theo tiêu đề và mô tả
     def triage(self):
@@ -151,8 +143,8 @@ class Run:
 
     def look(self, jobs, wave):
         """Một đợt chấm. Lô được xáo trộn mỗi đợt để điểm không dính vào video đứng cạnh; mỗi video đổi đoạn xem và đổi mô hình so với các lượt trước của nó."""
-        c = self.core; left = self.ai.left(); keep = []
-        if self.line is not None: left = min(left, portion(10 ** 6, self.ai.video_daily, self.store.used(self.ai.day, "video") - self.ai.spent["giây"], self.now, 270, 1.3 if self.full() else 4) - self.ai.spent["giây"])
+        c = self.core; used = self.store.used(self.ai.day, "video") - self.store.used(self.ai.day, "video:profile"); daily = int(self.ai.video_daily * (1 - self.arena.film())); left = max(0, min(self.ai.left(), daily - used)); keep = [] # phần còn lại của ngày dành cho đấu trường
+        if self.line is not None: left = min(left, portion(10 ** 6, daily, used - self.ai.spent["giây"], self.now, 270, 1.3 if self.full() else 4) - self.ai.spent["giây"])
         for i, why in jobs:
             sec = min(c["seconds"], self.vids[i]["seconds"])
             if left < sec: break
@@ -279,10 +271,10 @@ def update(data, cfg, net, keys, now, log, due=False, make=None):
         if due and last and now - S.when(last) < timedelta(minutes=EVERY - 12): log("Chưa tới giờ cập nhật"); return "skipped"
         if not store.take(me, now): log("Đang có một lượt cập nhật khác chạy"); return "skipped"
         lines = []; say = lambda s: (lines.append(hide(s)), log(hide(s))); store.do("insert or replace into runs values(?, null, 0, '')", now.isoformat()); day = pacific(now); lim = cfg["limits"]
-        yt = YouTube(net, store, keys["youtube"], day, lim["youtube_units_per_day"], lim["youtube_searches_per_day"]); ai = Gemini(net, store, keys["gemini"], day, lim["ai_calls_per_day"], lim["video_minutes_per_day"] * 60, say); upgrade(store)
+        yt = YouTube(net, store, keys["youtube"], day, lim["youtube_units_per_day"], lim["youtube_searches_per_day"]); ai = Gemini(net, store, keys["gemini"], day, lim["ai_calls_per_day"], lim["video_minutes_per_day"] * 60, say); ai.caps["core"] = lim.get("core_calls_per_day", 1e9); upgrade(store)
         if make: yt, ai = make(yt, ai)
         r = Run(store, yt, ai, Repos(net, store, now, say), cfg, now, say)
-        for name, f in (("Tìm video", r.discover), ("Sàng lọc", r.triage), ("Chấm điểm", r.watch)): r.step(name, f)
+        for name, f in (("Tìm video", r.discover), ("Sàng lọc", r.triage), ("Chấm điểm", r.watch), ("Đấu trường", r.arena.play), ("Đăng đấu trường", lambda: r.arena.publish(data))): r.step(name, f)
         if r.bad and not r.worked: # không nguồn nào trả lời: bảng tính lại cũng chẳng có gì mới, giữ bảng cũ và nói thật
             store.do("update runs set end = ?, note = ? where at = ?", now.isoformat(), "\n".join(lines)[-4000:], now.isoformat()); trouble(data, now, "; ".join(r.bad)); return "failed"
         rows, wait, out, twins = r.rank(); before = store.rows_of(store.last_snap()) if store.last_snap() else {}; why = sane(rows, before)
