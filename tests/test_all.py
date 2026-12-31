@@ -341,7 +341,7 @@ class SlowModels(unittest.TestCase):
             w = World([vid(n) for n in range(1, 251)]); f = lambda: sum("videos" in b["generationConfig"]["responseJsonSchema"]["properties"] for _, _, b, _ in w.log if b); self.go(d, w); self.assertEqual(f(), 9, "250 video, mỗi câu 30 video, hỏi hết trong một lượt"); w.videos.update([vid(n) for n in range(300, 500)]); self.go(d, w, 1); self.assertEqual(f(), 9 + CFG["triage_batches"])
     def test_teasers_wait(self):
         with tempfile.TemporaryDirectory() as d:
-            c = {**CFG, "min_seconds": 60}; w = World([vid(1, seconds=90), vid(2, seconds=600), vid(3, seconds=90, format="tips")]); w.hook = lambda u, p, b, h: Lost("treo") if b and "fileData" in json.dumps(b) else None; update(d, c, w, KEYS, NOW, lambda s: None); s = Store(os.path.join(d, "kho.db")); p = [s.video(f"vid0000000{n}")["priority"] for n in (1, 2, 3)]; s.close(); self.assertAlmostEqual(p[1] - p[0], 15 - .15 * 8.5, 1); self.assertAlmostEqual(p[2] - p[1], .15 * 8.5, 1, "cùng mức đáng đọc thì video ngắn được đọc trước")
+            c = {**CFG, "min_seconds": 60}; w = World([vid(1, seconds=90), vid(2, seconds=600), vid(3, seconds=90, format="tips")]); w.hook = lambda u, p, b, h: Lost("treo") if b and "fileData" in json.dumps(b) else None; update(d, c, w, KEYS, NOW, lambda s: None); s = Store(os.path.join(d, "kho.db")); p = [s.video(f"vid0000000{n}")["priority"] for n in (1, 2, 3)]; s.close(); self.assertAlmostEqual(p[1] - p[0], 15 - .3 * 8.5, 1); self.assertAlmostEqual(p[2] - p[1], .3 * 8.5, 1, "cùng mức đáng đọc thì video ngắn được đọc trước")
 
 
 class Hourly(unittest.TestCase):

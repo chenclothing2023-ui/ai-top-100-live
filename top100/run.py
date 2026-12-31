@@ -106,13 +106,14 @@ class Run:
         if bad: self.log(f"Sàng lọc còn sót: {hide(bad)[:200]}")
 
     def order(self):
-        """Mức ưu tiên đọc kỹ của mọi video đang chờ. Đã chấm nhanh thì theo điểm nhanh, chưa thì theo tiêu đề và mô tả. Video dài bị trừ nhẹ, vì mỗi ngày AI chỉ được đọc có hạn: đọc hai video ngắn thường đáng hơn một video dài gấp đôi."""
+        """Mức ưu tiên đọc kỹ của mọi video đang chờ. Đã chấm nhanh thì theo điểm nhanh, chưa thì theo tiêu đề và mô tả. Video dài bị trừ nhẹ, vì mỗi ngày AI chỉ được đọc có hạn: đọc hai video ngắn thường đáng hơn một video dài gấp đôi. Bảng chính chưa đủ 100 thì trừ nặng gấp đôi cho mau đầy, đủ rồi mới xét kỹ tới video dài."""
+        rush = 2 if sum(r["status"] == "main" for r in self.store.results()) < 100 else 1
         quick, stats, done = self.store.quicks(), self.store.stats(), {r["video"] for r in self.store.q("select video from results")}
         for v in self.store.q("select id, published, seconds, triage, priority from videos where state in ('triaged', 'reading', 'read')"):
             t = json.loads(v["triage"] or "{}"); k = quick.get(v["id"]); m = v["seconds"] / 60; h = self.pull(stats.get(v["id"]), v["published"])
             if k: p = self.fast(k, v, h)
             else: p = .45 * t.get("k", 0) + .4 * useful(t) - .25 * t.get("hype", 0) + 15 + (.1 * (h - 50) if h is not None and self.cfg.get("popularity", {}).get("weight") else 0)
-            p -= min(14, .06 * m) if (t.get("guest") or "").strip() else min(18, .15 * m)
+            p -= rush * (min(14, .06 * m) if (t.get("guest") or "").strip() else min(18, .15 * m))
             if v["seconds"] < 180 and t.get("format") not in HOWTO: p -= 15 # đoạn cắt một hai phút chỉ đáng đọc trước khi nó là mẹo dùng được ngay
             p += 15 * (v["id"] in done) # tiêu đề hay thời lượng đổi nên phải chấm lại
             if abs(p - (v["priority"] or 0)) > .01: self.store.do("update videos set priority = ? where id = ?", round(p, 2), v["id"])
