@@ -254,8 +254,13 @@ class SlowModels(unittest.TestCase):
         for bad in (Lost("TimeoutError: The read operation timed out"), Refused(503, "The model is overloaded")):
             with tempfile.TemporaryDirectory() as d:
                 w = World([vid(1), vid(2)]); lines = []; w.hook = lambda u, p, b, h: bad if "gemini-3.8-flash:" in u else None; self.assertEqual(self.go(d, w, lines=lines), "ok"); self.assertEqual(len(self.board(d)["videos"]), 2)
-                self.assertEqual(sum("gemini-3.8-flash:" in u for u, *_ in w.log), 1, "đã treo một lần thì cả lượt không gọi lại"); self.assertTrue(any("chuyển sang mô hình khác" in x for x in lines)); st = json.load(open(os.path.join(d, "trang-thai.json"), encoding="utf8")); self.assertFalse(st.get("why"), st)
-                w.hook = None; w.videos.update([vid(3)]); self.go(d, w, 1); self.assertGreater(sum("gemini-3.8-flash:" in u for u, *_ in w.log), 1, "giờ sau thử lại mô hình tốt")
+                n = sum("gemini-3.8-flash:" in u for u, *_ in w.log); self.assertTrue(n == 1 if isinstance(bad, Lost) else n <= 1 + w.t // 150, "treo thì cả lượt không gọi lại, quá tải thì nghỉ vài phút"); self.assertTrue(any("chuyển sang mô hình khác" in x for x in lines)); st = json.load(open(os.path.join(d, "trang-thai.json"), encoding="utf8")); self.assertFalse(st.get("why"), st)
+                w.hook = None; w.videos.update([vid(3)]); self.go(d, w, 1); self.assertGreater(sum("gemini-3.8-flash:" in u for u, *_ in w.log), n, "giờ sau thử lại mô hình tốt")
+    def test_light_scores_are_redone_by_a_better_model(self):
+        with tempfile.TemporaryDirectory() as d:
+            busy = lambda u, p, b, h: Refused(503, "overloaded") if "-flash:" in u else None; w = World([vid(1, score=60)]); w.hook = busy; self.go(d, w); s = Store(os.path.join(d, "kho.db")); r = s.result("vid00000001"); self.assertTrue(r["check"]["light"]); self.assertTrue(all("lite" in x["model"] for x in r["check"]["rounds"])); s.close()
+            self.go(d, w, 1); s = Store(os.path.join(d, "kho.db")); self.assertTrue(s.result("vid00000001")["check"]["light"], "vẫn quá tải thì để đó"); s.close()
+            w.hook = None; w.videos["vid00000001"]["score"] = 80; lines = []; self.go(d, w, 2, lines); s = Store(os.path.join(d, "kho.db")); r = s.result("vid00000001"); s.close(); self.assertFalse(r["check"]["light"]); self.assertEqual(r["q"], 80); self.assertEqual(self.board(d)["videos"][0]["id"], "vid00000001"); self.assertTrue(any("mô hình tốt hơn" in x for x in lines)); n = len(w.log); self.go(d, w, 3); self.assertFalse(any("criteria" in json.dumps(b["generationConfig"]) for _, _, b, _ in w.log[n:] if b), "chấm lại xong thì thôi")
     def test_one_bad_video_does_not_stop_the_rest(self):
         with tempfile.TemporaryDirectory() as d:
             w = World([vid(n) for n in range(1, 5)]); w.hook = lambda u, p, b, h: Refused(400, "API key problem") if b and "vid00000002" in json.dumps(b) and "fileData" in json.dumps(b) else None; self.go(d, w); self.assertEqual({v["id"][-1] for v in self.board(d)["videos"]}, {"1", "3", "4"})

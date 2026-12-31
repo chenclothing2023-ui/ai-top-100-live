@@ -68,7 +68,7 @@ def boards(rows, now):
         "live": [v["id"] for v in rows],
         "must": top(lambda v: v["score"] >= 80 and v["confidence"] >= 75),
         "research": top(has("research"), SIZE), "agents": top(has("agents"), SIZE), "coding": top(has("coding"), SIZE),
-        "howto": top(lambda v: v["format"] in ("tutorial", "tips", "repo"), SIZE),
+        "howto": top(lambda v: v["format"] in ("tutorial", "tips", "repo") and v["criteria"]["U"] >= 50, SIZE),
         "interviews": top(lambda v: v["format"] == "interview", SIZE), "agi": top(has("agi"), SIZE),
         "risers": top(lambda v: move(v)["state"] == "up", key=lambda v: (-move(v)["by"], v["rank"])),
         "fallers": top(lambda v: move(v)["state"] == "down", key=lambda v: (-move(v)["by"], v["rank"])),

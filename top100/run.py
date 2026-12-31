@@ -141,6 +141,13 @@ class Run:
     def recheck(self):
         """Mỗi lượt đối chiếu lại nhiều nhất một video dễ lỗi thời hoặc đang thiếu bằng chứng. Có bằng chứng mới thì mới chấm lại."""
         if not self.ai.room() or self.ai.made + 3 > self.ai.calls: return
+        weak = [r for r in self.store.results() if not r.get("gone") and r["check"].get("light")]
+        if weak and any("lite" not in m for m in self.ai.pick("judge", self.now)): # lúc trước các mô hình tốt đều quá tải nên bản nhẹ phải chấm cả hai lượt: giờ chấm lại
+            from .judge import build, merge
+            r = max(weak, key=lambda r: r["q"]); v = self.store.video(r["id"]); parts = self.store.q("select * from parts where video = ? order by a", r["id"])
+            if parts:
+                d = merge(parts, v["seconds"]); d["found"] = r["repos"]; new = build(v, d, r["claims"], Judge(self.ai, self.store, self.facts, self.now, self.log).score(v, d, r["claims"]), [], self.now); new["pairs"], new["verified"] = r["pairs"], r["verified"]
+                new["score"] = self.score(new); new["status"] = self.status(new); self.store.save_result(new, self.now, "chấm lại bằng mô hình tốt hơn"); self.log(f"Chấm lại {r['id']} bằng mô hình tốt hơn: Q {r['q']} thành {new['q']}"); return
         limit = {"news": 5, "fast": 14, "slow": 60, "timeless": 180}
         old = [r for r in self.store.results() if not r.get("gone") and (self.now - S.when(r["verified"])).days >= (3 if r["status"] in ("wait", "low") else limit[r["shelf"]])]
         for r in sorted(old, key=lambda r: r["verified"])[:1]:
