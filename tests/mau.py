@@ -1,0 +1,31 @@
+"""Tạo một bộ dữ liệu MẪU (video không có thật) bằng chính máy chủ, để xem thử giao diện: python3 -m tests.mau <thư mục>."""
+import random
+import sys
+from datetime import timedelta
+
+from tests.fake import CFG, NOW, World, vid
+from top100 import run as M
+
+TITLES = ["Five open source agent repos worth cloning this month", "AGI timelines: a two hour debate between three lab researchers", "Reading the new mixture-of-experts paper line by line", "Robots learn to fold laundry from video alone", "Why benchmarks stopped telling models apart",
+          "Building an AI agent that files its own bug reports", "Interview: scaling laws, five years later", "Interpretability explained with circuits you can see", "Đánh giá trợ lý viết mã sau ba tháng dùng thật", "Twelve coding agent tips: skills, hooks and subagents"]
+TOPIC = ["repos", "agi", "research", "robotics", "benchmark", "coding", "models", "safety", "coding", "skills"]
+SHAPE = ["repo", "interview", "paper", "demo", "comparison", "tutorial", "interview", "lecture", "opinion", "tips"]
+
+
+def make(out, hours=5, n=26, now=NOW):
+    r = random.Random(7); start = now - timedelta(hours=hours - 1); all_ = []
+    for k in range(1, n + 1):
+        i, v = vid(k, f"{TITLES[k % 10]} (mẫu {k})", seconds=r.choice([420, 1100, 2300, 3900, 6100]), age=r.choice([1, 2, 5, 12, 30]), score=(r.randint(62, 95), r.randint(62, 95)), topics=[TOPIC[k % 10]], format=SHAPE[k % 10], shelf=r.choice(["news", "fast", "slow"]))
+        if k % 9 == 0: v["facts"] = "unclear"
+        if v["format"] == "interview": v["guests"] = [["Dario Amodei", "Demis Hassabis", "Fei-Fei Li"][k % 3]]; v["type"], v["facts"] = ("insider", "unclear") if k % 4 == 1 else ("fact", v.get("facts", "supported"))
+        if v["format"] == "repo": v["repos"] = ["mau/agent-kit", "mau/skill-box"]
+        v["lang"] = "vi" if k % 10 == 8 else "en"; v["score"] = (v["score"][0], max(50, min(97, v["score"][0] + r.choice([-13, -6, -3, 2, 4, 8])))); all_.append((i, v))
+    w = World(all_[:n // 3]); w.readmes = {"mau/agent-kit": "Bộ công cụ mẫu để dựng AI Agent (repo không có thật).", "mau/skill-box": "Bộ skill mẫu (repo không có thật)."}; cfg = {**CFG, "triage_batches": 1}; limit = M.LIMIT; M.LIMIT = 1e9
+    try:
+        for h in range(hours):
+            if h == 2: all_[1][1]["privacy"] = "private"
+            assert M.update(out, cfg, w, {"gemini": "k", "youtube": "k"}, start + timedelta(hours=h), lambda s: None) == "ok"; w.videos.update(all_[:n // 3 + (h + 1) * 5])
+    finally: M.LIMIT = limit
+
+
+if __name__ == "__main__": make(sys.argv[1])

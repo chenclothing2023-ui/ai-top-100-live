@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+du-lieu/
+kho-?.db.gz
+lan-nay.txt
+loi.txt

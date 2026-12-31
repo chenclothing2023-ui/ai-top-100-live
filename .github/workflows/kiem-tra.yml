@@ -1,0 +1,17 @@
+# Chạy bộ kiểm thử mỗi khi mã nguồn đổi. Không dùng khoá, không gọi mạng thật.
+name: Kiểm thử
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["*.md"]
+  pull_request: {}
+permissions:
+  contents: read
+jobs:
+  kiem-tra:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -W ignore -m unittest tests.test_all
+      - run: bash tests/thu_kho.sh

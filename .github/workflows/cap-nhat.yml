@@ -1,0 +1,56 @@
+# Cập nhật bảng AI TOP 100 mỗi giờ, chạy trên máy chủ của GitHub nên không cần mở app hay bật máy tính.
+name: Cập nhật AI TOP 100
+on:
+  schedule:
+    # GitHub hay chạy trễ hoặc bỏ lượt lúc đông. Đặt ba mốc mỗi giờ; mốc nào chưa đủ một giờ kể từ lần cập nhật trước thì tự bỏ qua sau vài giây.
+    - cron: "7,27,47 * * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: write
+  actions: write
+concurrency: # không bao giờ chạy hai lượt cùng lúc
+  group: cap-nhat
+  cancel-in-progress: false
+jobs:
+  cap-nhat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Xem đã có đủ hai khoá chưa
+        id: khoa
+        env:
+          CO_GEMINI: ${{ secrets.GEMINI_API_KEY != '' }}
+          CO_YOUTUBE: ${{ secrets.YOUTUBE_API_KEY != '' }}
+        run: |
+          if [ "$CO_GEMINI$CO_YOUTUBE" = truetrue ]; then echo "co=1" >> "$GITHUB_OUTPUT"
+          else echo "::notice::Chưa chạy vì thiếu khoá (GEMINI_API_KEY: $CO_GEMINI, YOUTUBE_API_KEY: $CO_YOUTUBE). Thêm ở Settings, Secrets and variables, Actions."; fi
+      - uses: actions/checkout@v4
+        if: steps.khoa.outputs.co == '1'
+      - name: Lấy kho dữ liệu
+        if: steps.khoa.outputs.co == '1'
+        run: bash cong-cu/kho.sh lay
+      - name: Cập nhật
+        id: chay
+        if: steps.khoa.outputs.co == '1'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          set +e
+          timeout 40m python3 -m top100.run --data du-lieu ${{ github.event_name == 'schedule' && '--if-due' || '' }} | tee lan-nay.txt
+          echo "ma=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          grep -q "KẾT QUẢ: skipped" lan-nay.txt && echo "bo=1" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Đăng bảng mới và cất kho
+        if: steps.khoa.outputs.co == '1' && steps.chay.outputs.bo != '1' && steps.chay.outputs.ma != '2'
+        run: bash cong-cu/kho.sh luu
+      - name: Giữ cho lịch không bị GitHub tắt sau 60 ngày
+        if: steps.khoa.outputs.co == '1' && steps.chay.outputs.bo != '1'
+        continue-on-error: true
+        run: gh api -X PUT "repos/$GH_REPO/actions/workflows/cap-nhat.yml/enable"
+      - name: Báo kết quả
+        if: steps.khoa.outputs.co == '1' && steps.chay.outputs.ma != '0'
+        run: exit 1
