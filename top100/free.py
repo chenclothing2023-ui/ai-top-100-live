@@ -59,14 +59,14 @@ class Free:
     def _fail(self, m, n=1):
         with self.lock: self.bad[m] = self.bad.get(m, 0) + n
 
-    def many(self, jobs, now, workers=4):
-        """jobs: [(lời hỏi, cách đọc lời đáp)]. Trả về [(dữ liệu, mô hình)] đúng thứ tự, câu nào không xong thì là (None, lý do)."""
+    def many(self, jobs, now, workers=4, spread=False):
+        """jobs: [(lời hỏi, cách đọc lời đáp)]. Trả về [(dữ liệu, mô hình)] đúng thứ tự, câu nào không xong thì là (None, lý do). spread: mỗi câu bắt đầu từ một mô hình khác, để có ý kiến độc lập."""
         out = []
         for k in range(0, len(jobs), workers): # từng nhóm nhỏ, để trần số câu hỏi luôn được giữ
             lot = jobs[k:k + workers]; names = self.models(now) if self.left() >= len(lot) else []
             if not names: out += [(None, "AI miễn phí khác đã hết phần của lượt này" if self.names else "không có AI miễn phí khác")] * len(lot); continue
             t = self.net.clock()
-            with ThreadPoolExecutor(workers) as pool: got = list(pool.map(lambda j: self._ask(*j, names), lot))
+            with ThreadPoolExecutor(workers) as pool: got = list(pool.map(lambda x: self._ask(*x[1], names[x[0] % len(names):] + names[:x[0] % len(names)] if spread else names), enumerate(lot)))
             self.spent["giây"] += self.net.clock() - t
             for d, m, sent, token in got:
                 out.append((d, m)); self.spent["câu"] += sent; self.spent["token"] += token; self.store.use(self.day, "khac", sent); self.store.use(self.day, "token:khac", token)

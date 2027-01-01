@@ -6,7 +6,7 @@ import re
 import unicodedata
 
 TALK = r"interview\w*|podcasts?|conversations?|in conversation|fireside|sits? down|sat down|q ?& ?a|episode|ep\.? ?\d+|joins|guests?|chats? with|talks? (?:to|with)|speaks (?:to|with)|one[- ]on[- ]one|panel"
-ECHO = re.compile(r"\b(react\w*|recap|summary|summari[sz]ed|parody|deepfake|explained in \d+|in \d+ minutes?|motivation(?:al)?|compilation|best moments|full audiobook)\b", re.I)
+ECHO = re.compile(r"\b(react\w*|recap|summary|summari[sz]ed|parody|deepfake|explained|breakdown|documentary|in \d+ minutes?|motivation(?:al)?|compilation|best moments|full audiobook)\b", re.I)
 HEAD = 500 # chỉ xét chừng này chữ đầu của mô tả; phần sau thường là liên kết và tên nhắc qua
 
 

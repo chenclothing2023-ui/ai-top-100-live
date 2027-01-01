@@ -20,7 +20,7 @@ from . import ranking as R
 from . import scoring as S
 from .free import Free
 from .gemini import Gemini
-from .guests import AWAY, Guests
+from .guests import AWAY, ECHO, Guests
 from .hours import pacific
 from .judge import check_job, fold, look_job, place, read_job, settle, sift_job, text_job, unseen
 from .net import Lost, Net, Refused, hide
@@ -61,7 +61,7 @@ class Run:
 
     def settle(self):
         """Danh sách người, công ty hay giới hạn trong cấu hình đổi thì xét lại mọi video đã biết. Kết quả AI đã trả tiền rồi thì giữ nguyên."""
-        rule = hashlib.sha256(json.dumps([BOARD, *[self.cfg[k] for k in ("companies", "stars", "people", "min_seconds", "max_seconds", "max_age_days", "languages")]], ensure_ascii=False).encode()).hexdigest()[:16]
+        rule = hashlib.sha256(json.dumps([BOARD, ECHO.pattern, *[self.cfg[k] for k in ("companies", "stars", "people", "min_seconds", "max_seconds", "max_age_days", "languages")]], ensure_ascii=False).encode()).hexdigest()[:16]
         if self.store.note("luật") == rule: return
         n = [0, 0]
         for v in map(dict, self.store.q("select * from videos where title <> '' and state not in ('gone', 'live')")): n[0] += 1; n[1] += self.sort(v)
@@ -162,18 +162,20 @@ class Run:
     def verify(self):
         """
         Không đợi Gemini, nhưng buổi chưa ai xem muốn vào bảng thì AI khác phải đọc kỹ mô tả và xác nhận chính khách ấy có mặt trả lời. Không phải thì loại, rồi xét buổi kế tiếp.
-        Tiêu đề hay gây nhầm: "Elon Musk's Endgame" là chương trình người khác nói về Elon Musk.
+        Tiêu đề hay gây nhầm: "Elon Musk's Endgame" là chương trình người khác nói về Elon Musk. Một lần đọc đôi khi sai (01/01/2027 một video giảng lại buổi nói chuyện đã lọt bảng như vậy),
+        nên phải hai lời đáp độc lập, xếp thứ tự khác nhau và ưu tiên hai mô hình khác nhau, cùng nói có mặt; một lời nói không là loại.
         """
         self.learn(); n = [0, 0]
         for _ in range(6):
             ids = [r["id"] for r in self.ask]
             if not ids or not self.free.left(): break
-            r, m = self.free.many([check_job([self.vids[i] for i in ids], [self.table[i]["key"] for i in ids], self.cfg["viewer"])], self.now)[0]
-            if r is None: break
-            for k, (there, note, use) in r.items():
-                i = ids[k - 1]; n[0] += 1; n[1] += not there
-                if there: self.store.intro(i, m, note, use, self.now.isoformat())
-                else: self.drop(i, "mô tả cho thấy khách không có mặt")
+            back = ids[::-1]; ask = lambda l, *a: check_job([self.vids[i] for i in l], [self.table[i]["key"] for i in l], *a)
+            (r, m), (second, _) = self.free.many([ask(ids, self.cfg["viewer"]), ask(back)], self.now, spread=True); r = {ids[k - 1]: x for k, x in (r or {}).items()}; second = {back[k - 1]: x for k, x in (second or {}).items()}; sure = [i for i in ids if i in r and i in second]; out = [i for i in ids if i in r and not r[i][0] or second.get(i) is False]
+            for i in out: self.drop(i, "mô tả cho thấy khách không có mặt")
+            for i in sure:
+                if i not in out: self.store.intro(i, m, r[i][1], r[i][2], self.now.isoformat())
+            done = set(sure) | set(out); n[0] += len(done); n[1] += len(out)
+            if not done: break # chưa đủ hai lời xác nhận thì chờ giờ sau
             self.worked = True; self.learn()
         if n[0]: self.log(f"AI khác đọc kỹ {n[0]} buổi sắp vào bảng, loại {n[1]} buổi không thấy khách có mặt. Không tốn token Gemini")
 

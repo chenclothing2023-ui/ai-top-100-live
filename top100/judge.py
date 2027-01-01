@@ -125,17 +125,25 @@ def text_job(rows, viewer):
 
 
 CHECK_ASK = """For every video below you get title, channel, description and the expected guest. You did not watch it: use only this text and invent nothing.
-there: first look for signs against it, then answer. 1 = the text shows that this guest personally takes part and answers questions in this video. 0 = others talk about the guest, the guest named in the text is somebody else, it is a story, portrait, news report or commentary, or the text does not show who answers.
-note: everyday Vietnamese with full diacritics (tiếng Việt có đủ dấu), at most 30 words: what the guest talks about, with names and topics from the text; no praise.
-use: everyday Vietnamese, at most 24 words: what this viewer could take from it into their own work; empty if the text supports nothing honest. Viewer: {viewer}.
+{who}there: {sign}1 = this video itself is the conversation and this guest answers questions in it, also when another channel posts it again. 0 = a presenter explains, summarises, reacts to or walks through a talk or interview of the guest; others talk about the guest; the guest named in the text is somebody else; it is a story, portrait, news report or commentary; or the text does not show who answers.
 """
-def check_job(rows, guests, viewer):
-    """Trước khi một buổi chưa ai xem được vào bảng: đọc kỹ mô tả xem chính khách ấy có mặt trả lời không, và viết lời giới thiệu. Trả về {số: (có mặt, nội dung, dùng được gì)}."""
+CHECK_NOTE = """note: everyday Vietnamese with full diacritics (tiếng Việt có đủ dấu), at most 30 words: what the guest talks about, with names and topics from the text; no praise. "" if there is 0.
+use: everyday Vietnamese, at most 24 words: what this viewer could take from it into their own work; "" if there is 0 or the text supports nothing honest. Viewer: {viewer}.
+"""
+def check_job(rows, guests, viewer=None):
+    """
+    Trước khi một buổi chưa ai xem được vào bảng: đọc kỹ mô tả xem chính khách ấy có mặt trả lời không. Có viewer thì viết luôn lời giới thiệu, trả về {số: (có mặt, nội dung, dùng được gì)};
+    không thì là lời đáp thứ hai, ngắn, chỉ nói ai đang nói trong video và khách có mặt không, trả về {số: có mặt}.
+    """
     def parse(d):
-        out = {x[0]: (bool(x[1]), x[2].strip()[:220], x[3].strip()[:220]) for x in d["videos"] if isinstance(x, list) and len(x) >= 4 and isinstance(x[0], int) and 1 <= x[0] <= len(rows) and x[1] in (0, 1) and isinstance(x[2], str) and isinstance(x[3], str)}
-        if not out or not accented([list(x[1:]) for x in out.values()]): raise ValueError("không có lời giới thiệu tiếng Việt có dấu")
+        ok = lambda x, n: isinstance(x, list) and len(x) >= n and isinstance(x[0], int) and 1 <= x[0] <= len(rows)
+        if not viewer: out = {x[0]: bool(x[2]) for x in d["videos"] if ok(x, 3) and x[2] in (0, 1)}
+        else: out = {x[0]: (bool(x[1]), x[2].strip()[:220], x[3].strip()[:220]) for x in d["videos"] if ok(x, 4) and x[1] in (0, 1) and isinstance(x[2], str) and isinstance(x[3], str) and (x[2].strip() or not x[1])}
+        if not out or viewer and any(x[0] for x in out.values()) and not accented([list(x[1:]) for x in out.values()]): raise ValueError("không có câu trả lời dùng được, hoặc lời giới thiệu không phải tiếng Việt có dấu")
         return out
-    return DATA + CHECK_ASK.replace("{viewer}", viewer) + "\n" + "\n\n".join(f"Video {n}: <<<{v['title']}>>> (channel {v['channel']}; expected guest: {g})\n<<<{' '.join(brief(v, 1200).split())}>>>" for n, (v, g) in enumerate(zip(rows, guests), 1)) + f"""\n\nAnswer only with JSON, one entry per video in order, each [n, there as 1 or 0, note, use], like {{"videos":[[1,1,"…","…"],[2,0,"…",""]]}}. Number of videos: {len(rows)}""", parse
+    ask = CHECK_ASK.replace("{who}", "" if viewer else 'who: at most 8 words, who speaks in this video, e.g. "host interviews the guest" or "channel explains the guest\'s talk".\n').replace("{sign}", "first look for signs against it, then answer. " if viewer else "") + (CHECK_NOTE.replace("{viewer}", viewer) if viewer else "")
+    form = '[n, there as 1 or 0, note, use], like {"videos":[[1,1,"…","…"],[2,0,"",""]]}' if viewer else '[n, who, there as 1 or 0], like {"videos":[[1,"…",1],[2,"…",0]]}'
+    return DATA + ask + "\n" + "\n\n".join(f"Video {n}: <<<{v['title']}>>> (channel {v['channel']}; expected guest: {g})\n<<<{' '.join(brief(v, 1200).split())}>>>" for n, (v, g) in enumerate(zip(rows, guests), 1)) + f"\n\nAnswer only with JSON, one entry per video in order, each {form}. Number of videos: {len(rows)}", parse
 
 
 def look_job(rows, spots, first, viewer):

@@ -154,6 +154,11 @@ class Others(Base):
         """Chưa ai xem thì AI khác phải xác nhận chính khách có mặt. Chương trình nói về người ấy thì loại hẳn, buổi kế tiếp thế chỗ."""
         w = World([vid(n, score=66 + n % 5) for n in range(1, 7)]); self.go(w, cfg=self.CFG); w.down.add("gemini"); w.videos.update([vid(11, there=False, views=9_000_000), vid(12)]); self.go(w, 1, self.CFG); self.assertEqual(sorted(self.ids()), [1, 2, 3, 4, 5, 6, 12]); self.assertTrue(any("loại 1 buổi không thấy khách" in x for x in self.lines))
         n = len(w.others); w.down.clear(); w.seen.clear(); self.go(w, 2, self.CFG); self.assertEqual(set(w.seen), {no(12)}, "không tốn token Gemini cho buổi đã loại"); self.assertEqual(len(w.others), n, "không hỏi lại điều đã biết")
+    def test_two_readers_must_agree(self):
+        """Một lần đọc đôi khi sai: video giảng lại đã từng lọt bảng vì một lời đáp nhầm. Lời nào nói không cũng đủ để loại; mới có một lời nói có thì chưa vào bảng."""
+        w = World([vid(n, score=66 + n % 5) for n in range(1, 7)]); self.go(w, cfg=self.CFG); w.down.add("gemini"); w.videos.update([vid(11, there=True, again=False), vid(12, there=False, again=True), vid(13)]); w.others.clear(); self.go(w, 1, self.CFG); self.assertEqual(sorted(self.ids()), [1, 2, 3, 4, 5, 6, 13])
+        self.assertEqual({m for m, what in w.others if what == "xác nhận"}, {"nhanh/free", "du-phong/free"}, "hai lời đáp từ hai mô hình khác nhau")
+        w.videos.update([vid(14)]); w.hook = lambda u, p, b, h: Refused(429, "LIMIT_REACHED") if "kilo" in u and b and "who speaks in this video" in json.dumps(b) else None; self.go(w, 2, self.CFG); self.assertNotIn(14, self.ids()); w.hook = None; self.go(w, 3, self.CFG); self.assertIn(14, self.ids())
     def test_unconfirmed_talk_waits(self):
         """AI khác hết lượt giữa chừng thì buổi chưa được xác nhận chưa vào bảng, và cũng không đem token Gemini ra thay."""
         w = World([vid(n, score=66 + n % 5) for n in range(1, 7)]); self.go(w, cfg=self.CFG); w.videos.update([vid(11)]); w.seen.clear(); w.hook = lambda u, p, b, h: Refused(429, "LIMIT_REACHED") if "kilo" in u and b and "expected guest" in json.dumps(b) else None

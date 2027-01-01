@@ -70,7 +70,7 @@ class World(Net):
         raise AssertionError(keys)
     prices = [("nhanh/free", "0", None), ("du-phong/free", "0.0000000", None), ("tra-tien/pro", "0.000001", None)]; cost = 0; broken = (); misread = {}
     def other(self, model, text):
-        """AI miễn phí không phải Gemini. misread: {mã: [loại đọc ra ở từng lần]}; broken: mô hình trả lời hỏng; text: điểm nó đoán từ chữ."""
+        """AI miễn phí không phải Gemini. misread: {mã: [loại đọc ra ở từng lần]}; broken: mô hình trả lời hỏng; there, again: lời đáp thứ nhất và thứ hai về việc khách có mặt không; text: điểm nó đoán từ chữ."""
         self.others = getattr(self, "others", []); self.others.append((model, "sàng" if "Wanted: real interviews" in text else "chấm" if "You estimate" in text else "xác nhận"))
         if model in self.broken: return "Xin lỗi, tôi không làm được."
         if "Wanted: real interviews" in text:
@@ -78,6 +78,7 @@ class World(Net):
             for n, t in re.findall(r"(?m)^(\d+)\. <<<(.*?)>>>", text): v = self.by_title(t); i = v["id"]; k = self.reads[i] = self.reads.get(i, -1) + 1; l = self.misread.get(i, [v.get("kind", "full")]); out.append([int(n), l[min(k, len(l) - 1)], int("cooking" not in t), v["guest"], v.get("org", "none")])
             return {"videos": out}
         if "You estimate how good interviews" in text: return {"scores": [max(0, min(100, self.by_title(t).get("text", 70))) for t in re.findall(r"(?m)^Video \d+: <<<(.*?)>>>", text)]}
+        if "who speaks in this video" in text: return {"videos": [[int(n), "host interviews the guest", int(self.by_title(t).get("again", self.by_title(t).get("there", True)))] for n, t in re.findall(r"(?m)^Video (\d+): <<<(.*?)>>>", text)]}
         if "expected guest" in text: return {"videos": [[int(n), int(self.by_title(t).get("there", True)), f"Khách nói về mục số {int(self.by_title(t)['id'][3:])} theo đúng mô tả", "Thử hỏi AI từng bước khi vẽ"] for n, t in re.findall(r"(?m)^Video (\d+): <<<(.*?)>>>", text)]}
         raise AssertionError(text[:200])
     habit = {}
