@@ -119,7 +119,7 @@ Hai video ngang nhau về nội dung thì video mới thắng nhờ hệ số th
 **Giữ kết quả đáng tin:**
 
 - Thứ tự hai video trong câu hỏi được bốc thăm. Trọng tài phải nêu bằng chứng và lý do trước rồi mới chọn A, B, T.
-- Trọng tài thứ hai (mô hình khác, đảo thứ tự) chấm lại 7 % số trận ngẫu nhiên, và các trận sát nhau, thiếu hay mâu thuẫn bằng chứng, hoặc quanh hạng 100. Hai lần chấm được lấy trung bình.
+- Trọng tài thứ hai (mô hình khác, đảo thứ tự) chấm lại 7 % số trận ngẫu nhiên, và các trận sát nhau, thiếu hay mâu thuẫn bằng chứng, hoặc quanh hạng 100. Hai lần chấm được lấy trung bình. Lời giải thích đăng lên là của trọng tài có kết luận trùng với kết quả; hai bên trái ngược thành ra hoà thì ghi rõ là họ không cùng kết luận.
 - Số bằng chứng không có trong hồ sơ thì bị bỏ; lời giải thích có con số mà hồ sơ không có thì không dùng. Không đủ bằng chứng thì hoãn, hỏi lại; vẫn không đủ thì bỏ trận, Elo giữ nguyên.
 - Mỗi trận chỉ được cộng Elo một lần, trong một lần ghi. Trước khi đăng, máy tính lại Elo của mọi video từ nhật ký trận; lệch là không đăng.
 - Đủ 10 trận mới có thứ hạng chính thức. Không có trận mới thì không có biến động thứ hạng.

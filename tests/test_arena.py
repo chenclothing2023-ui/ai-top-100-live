@@ -130,6 +130,21 @@ class Play(unittest.TestCase):
         s.close()
     def test_reason_comes_before_letters(self):
         k = list(A.MATCH["properties"]["matches"]["items"]["properties"]); self.assertLess(k.index("evidence"), k.index("criteria")); self.assertLess(k.index("reason"), k.index("criteria"))
+    def test_reason_agrees_with_the_result(self):
+        """Lời giải thích phải là của trọng tài có kết luận trùng với kết quả, không phải của trọng tài thứ nhất."""
+        k = lambda alone, why, side: {"alone": alone, "reason": why, "refs": [{"a": side, "t": [1, 2], "text": why, "kind": "data"}]}; x, y = k(0.0, "B hay hơn", False), k(1.0, "A hay hơn", True)
+        self.assertEqual(A.told([x, y], 1.0)[0], "A hay hơn"); self.assertEqual(A.told([x, y], 0.0)[0], "B hay hơn"); why, refs = A.told([x, y], .5); self.assertEqual((why, [r["a"] for r in refs]), (A.SPLIT, [False, True])); self.assertEqual(A.told([x, k(.5, "Ngang nhau", True)], .5)[0], "Ngang nhau"); self.assertEqual(A.told([x], 0.0)[0], "B hay hơn")
+        luck, turn = random.Random(3), {"A": "B", "B": "A", "T": "T"}
+        def moody(d): return d if luck.random() > .4 else {**d, "criteria": [turn[c] for c in d["criteria"]], "evidence": [turn[e[0]] + e[1:] for e in d["evidence"]], "reason": turn[d["reason"][0]] + d["reason"][1:]}
+        w = self.world(); w.odd = moody; [self.go(w, h) for h in range(3)]; s = self.db(); rows = [(r, json.loads(r["json"])) for r in s.q("select * from matches where state = 'done'")]; mixed = [(r, d) for r, d in rows if len({c["alone"] for c in d["calls"]}) > 1]; self.assertGreater(len(mixed), 5)
+        for r, d in rows:
+            if d["reason"] == A.SPLIT: self.assertIn((r["id"], r["result"]), [(m["id"], .5) for m, _ in mixed])
+            elif r["result"] != .5: self.assertEqual(d["reason"][0], "A" if r["result"] == 1 else "B", d)
+        wrong = {r["id"] for r, d in mixed if d["calls"][0]["alone"] != r["result"]}; self.assertTrue(wrong)
+        for r, d in rows: d.pop("told"); s.do("update matches set json = ? where id = ?", json.dumps(d | {"reason": "Video A rõ hơn video B"}, ensure_ascii=False), r["id"]) # trận đã chốt bằng bản cũ
+        s.close(); self.go(w, 3, cfg=arena(calls_per_day=0)); got = {}
+        for v in self.read()["videos"]: got.update({m["id"]: m["reason"] for m in self.read("dau-truong/" + v["id"] + ".json")["matches"]})
+        self.assertTrue(wrong & set(got)); self.assertEqual({got[i] for i in wrong & set(got)}, {A.SPLIT}); self.assertEqual({x for i, x in got.items() if i not in wrong} - {"A rõ hơn B", "B rõ hơn A"}, set())
     def test_thin_profiles_get_watched(self):
         w = self.world(); [self.go(w, h, cfg=arena(video_share_build=0)) for h in range(3)]; s = self.db(); thin = {r["video"] for r in s.q("select * from profiles where state = 'ok'") if json.loads(r["json"])["from"] == "notes"}; elo = {r["video"]: r["games"] for r in s.q("select * from elo")}; s.close(); self.assertTrue(thin and not getattr(w, "films", []))
         self.go(w, 3); self.go(w, 4); s = self.db(); now = {r["video"] for r in s.q("select * from profiles where state = 'ok'") if json.loads(r["json"])["from"] == "clips"}; self.assertTrue(thin & now, "dư thời lượng thì xem thật rồi viết lại"); self.assertTrue(all({r["video"]: r["games"] for r in s.q("select * from elo")}[i] >= n for i, n in elo.items()), "viết lại hồ sơ không mất trận nào"); s.close()

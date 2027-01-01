@@ -65,6 +65,19 @@ def swap(t):
     return re.sub(r"\b[AB]\b", lambda m: "B" if m[0] == "A" else "A", t)
 
 
+SPLIT = "Hai trọng tài không cùng kết luận nên lấy trung bình hai lần chấm."
+
+
+def told(good, win):
+    """
+    Lời giải thích và bằng chứng để đăng, lấy của trọng tài có kết luận trùng với kết quả cuối. Trước đây lấy của trọng tài thứ nhất, nên có trận ghi thắng mà lời lại khen bên thua.
+    Hai trọng tài trái ngược nhau thành ra hoà thì không mượn lời của ai cả, nói thẳng là họ không cùng kết luận.
+    """
+    agree = [k for k in good if k.get("alone", win) == win]
+    if not agree: return SPLIT if len({k["alone"] for k in good}) > 1 else next((k["reason"] for k in good if k["reason"]), ""), [r for k in good for r in k["refs"][:2]][:4]
+    best = next((k for k in agree if k["reason"] and (win == .5 or any(r["a"] == (win == 1) for r in k["refs"]))), None) or next((k for k in agree if k["reason"]), agree[0]); return best["reason"], best["refs"]
+
+
 def verdict(d, pa, pb, flip):
     """
     Soát câu trả lời của trọng tài rồi đưa về đúng thứ tự gốc. pa, pb là hồ sơ của video a và b; flip là trọng tài đã đọc b trước.
@@ -307,8 +320,8 @@ class Arena:
             if self.store.do("update matches set state = ?, at = ? where id = ? and state = 'wait'", "done" if f else "void", now, m["id"]) != 1: self.store.db.execute("rollback"); return False
             win = f["result"] if f else .5; talk = [{x: k[x] for x in ("by", "raw", "votes", "alone", "why", "hold") if x in k} for k in calls]; ea, eb = (self.store.one("select elo from elo where video = ?", i)["elo"] for i in (m["a"], m["b"])); d = 0.0
             if f:
-                _, _, d = E.elo(ea, eb, win, c["k"]); best = next((k for k in good if k["reason"] and any(r["a"] == (win == 1) for r in k["refs"])), next((k for k in good if k["reason"]), good[0])) if win != .5 else next((k for k in good if k["reason"]), good[0])
-                note = {k: f[k] for k in ("votes", "crowd")} | {k: round(f[k], 3) for k in ("sa", "fa", "ta", "tb")} | {"reason": best["reason"], "refs": best["refs"], "calls": talk}; self.settled += 1; self.got["matches"] += 1
+                _, _, d = E.elo(ea, eb, win, c["k"]); said, refs = told(good, win)
+                note = {k: f[k] for k in ("votes", "crowd")} | {k: round(f[k], 3) for k in ("sa", "fa", "ta", "tb")} | {"reason": said, "refs": refs, "calls": talk, "told": 1}; self.settled += 1; self.got["matches"] += 1
                 for i, dd, r in ((m["a"], d, win), (m["b"], -d, 1 - win)): self.store.do(f"update elo set elo = elo + ?, games = games + 1, {'w' if r == 1 else 'l' if r == 0 else 'd'} = {'w' if r == 1 else 'l' if r == 0 else 'd'} + 1, last = ? where video = ?", dd, now, i)
             else: note = {"calls": talk}; self.got["void"] += 1
             for i, r in ((m["a"], win), (m["b"], 1 - win)): self.store.do("update entries set points = points + ? where cup = ? and video = ?", r, m["cup"], i)
@@ -422,7 +435,8 @@ class Arena:
         for m in self.store.q("select * from matches where (a = ? or b = ?) and state <> 'wait' order by id", i, i):
             mine = m["a"] == i; foe = m["b"] if mine else m["a"]; d = json.loads(m["json"]) if m["json"] else {}; e = m["ea"] if mine else m["eb"]; dd = m["delta"] if mine else -m["delta"]; turn = lambda v: v if mine else 1 - v
             if m["state"] == "done": line[m["at"]] = round(e + dd, 1) # nhiều trận trong một giờ thì lấy Elo sau trận cuối
-            f = self.store.video(foe); reason = d.get("reason", ""); fa = d.get("fa")
+            f = self.store.video(foe); reason = re.sub(r"\b[Vv]ideo ([AB])\b", r"\1", d.get("reason", "")); fa = d.get("fa"); alone = [k.get("alone") for k in d.get("calls", [])]
+            if "told" not in d and len(set(alone)) > 1 and alone[0] != m["result"]: reason = SPLIT # trận chốt trước khi có told(): lời đã cất là của trọng tài thua
             games.append({"id": m["id"], "at": m["at"], "cup": m["cup"], "round": m["round"], "foe": foe, "title": f["title"] if f else title.get(foe, ""), "result": None if m["result"] is None else turn(m["result"]), "mine": None if fa is None else round(fa if mine else 100 - fa, 1), "votes": [turn(v) for v in d.get("votes", [])], "crowd": {k: turn(v) for k, v in d.get("crowd", {}).items()},
                           "time": [d["ta"], d["tb"]][::1 if mine else -1] if "ta" in d else None, "elo": round(e, 1), "change": round(dd, 1), "reason": reason if mine else swap(reason), "refs": [{"mine": r["a"] == mine, "t": r["t"], "kind": r["kind"], "text": r["text"]} for r in d.get("refs", [])], "calls": len(d.get("calls", []))})
         write(os.path.join(folder, i + ".json"), {"v": 1, "updated": t, **x, "profile": p, "history": [[a, e] for a, e in line.items()][-400:], "matches": games[-30:][::-1]})
