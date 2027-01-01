@@ -64,11 +64,11 @@ class Board(Base):
 class Saving(Base):
     """Token: trần cứng mỗi ngày, không có gì mới thì không hỏi."""
     def test_no_repeat_work(self):
-        w = World([vid(n) for n in range(1, 5)]); self.go(w); n = self.asked(w); self.go(w, 1); self.assertEqual(self.asked(w), n, "không có gì mới thì không gọi AI"); b = self.read(); self.assertEqual([v["moves"]["1h"]["state"] for v in b["videos"]], ["same"] * 4); self.assertEqual(b["videos"][0]["hours"], 1.0)
+        w = World([vid(n) for n in range(1, 5)]); self.go(w); n = self.asked(w); self.go(w, 1); self.assertEqual(self.asked(w), n, "không có gì mới thì không gọi AI"); b = self.read(); self.assertIsNone(b["rest"]); self.assertEqual([v["moves"]["1h"]["state"] for v in b["videos"]], ["same"] * 4); self.assertEqual(b["videos"][0]["hours"], 1.0)
     def test_ceiling_holds_all_day(self):
         cfg = {**CFG, "token": {"all_per_day": 100_000, "top10_share": .2}}; w = World([vid(n) for n in range(1, 61)]); start = 20 # giờ này là 0 giờ của ngày mới bên Google
         for h in range(5): self.go(w, start + h, cfg); b = self.read(); self.assertLessEqual(b["token"]["used"], 20_000); self.assertEqual((b["token"]["cap"], b["token"]["share"]), (20_000, .2))
-        self.assertGreater(b["token"]["used"], 10_000); self.assertTrue(any("hết phần token" in x for x in self.lines)); n = b["counts"]["scored"]; self.go(w, start + 24, cfg); self.assertGreater(self.read()["counts"]["scored"], n, "sang ngày mới thì làm tiếp"); self.assertEqual(len(self.read()["token"]["days"]), 2)
+        self.assertGreater(b["token"]["used"], 10_000); self.assertTrue(any("hết phần token" in x for x in self.lines)); self.assertEqual(b["rest"], "2027-01-02T08:00:00+00:00", "nói rõ bao giờ làm tiếp"); n = b["counts"]["scored"]; self.go(w, start + 24, cfg); self.assertGreater(self.read()["counts"]["scored"], n, "sang ngày mới thì làm tiếp"); self.assertEqual(len(self.read()["token"]["days"]), 2)
     def test_titles_are_collected_first(self):
         w = World([vid(n, score=90 - n) for n in range(1, 11)]); self.go(w); self.go(w, 1); n = self.asked(w); w.videos.update([vid(50), vid(51, guest="", title="Person 51 podcast")]); self.go(w, 2); self.assertEqual(self.asked(w), n, "mới hai tiêu đề thì gom lại"); self.go(w, 7); self.assertIn(no(50), w.sifted)
     def test_hopeless_videos_cost_nothing(self):
@@ -76,6 +76,15 @@ class Saving(Base):
         for h in range(4): self.go(w, h, {**CFG, "core": {"fresh": 24}})
         w.seen.clear(); w.videos.update(vid(n, channel="Kênh dở", score=40, k=8) for n in range(200, 230)); self.go(w, 12); self.assertFalse([i for i in w.seen if int(i[3:]) >= 200], self.lines[-6:]); self.assertTrue(any("bỏ qua 3" in x or "bỏ qua 4" in x for x in self.lines[-6:]), self.lines[-6:])
     def test_minutes_a_day(self): w = World([vid(n) for n in range(1, 31)]); self.go(w, cfg={**CFG, "limits": {**CFG["limits"], "video_minutes_per_day": 9}}); s = self.store(); self.assertLessEqual(s.used("2026-12-31", "video"), 540); s.close()
+
+
+class Titles(Base):
+    """Tiêu đề hỏi AI theo thứ tự nào, lúc nào."""
+    def test_titles_wait_while_talks_wait(self):
+        """Nhiều tiêu đề dồn lại: hỏi tiêu đề đông người xem trước, và còn đủ buổi chờ xem thì chưa hỏi thêm, để dành token cho việc xem."""
+        cfg = {**CFG, "core": {"fresh": 12}, "popularity": {"weight": .1, "views": .5, "comments": .25, "live": .25}}; w = World([vid(n, age=3, views=10 ** (2 + n % 5)) for n in range(1, 131)]); self.go(w, 0, cfg); self.assertEqual(len(w.sifted), 60); self.assertTrue({no(n) for n in range(1, 131) if n % 5 == 4} <= set(w.sifted))
+        self.go(w, 1, cfg); self.assertEqual(len(w.sifted), 60); self.assertTrue(any("đang chờ, chưa cần hỏi thêm" in x for x in self.lines))
+        self.go(w, 2, {**cfg, "core": {"fresh": 24, "waves": 1}}); self.assertGreater(len(w.sifted), 60, "buổi chờ xem đã vơi thì hỏi tiếp")
 
 
 class Judging(Base):

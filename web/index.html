@@ -139,8 +139,8 @@ function dauTrang(){
  $("gio").textContent="Cập nhật "+luc(D.updated)+" giờ Việt Nam, lần tới "+(new Date(D.next)>n?"khoảng "+gio(D.next,{hour:"2-digit",minute:"2-digit"}):"sắp chạy");
  const b=$("bao");b.hidden=true;
  if(cu>=2){b.hidden=false;b.textContent="Bảng này đã "+Math.floor(cu)+" giờ chưa cập nhật được. Đang hiện bảng hợp lệ gần nhất."+(TT&&!TT.ok&&TT.why?" Lý do: "+TT.why:"")}
- else if(D.videos.length<(D.size||10)){b.hidden=false;b.textContent="Mới có "+D.videos.length+" buổi đủ chắc để xếp hạng. Máy tìm và chấm tiếp mỗi giờ, không độn cho đủ "+(D.size||10)+"."}}
-function ve(){dauTrang();$("ds").replaceChildren(D.videos.length?e("ul",{class:"ds"},D.videos.map(the)):e("div",{class:"trong"},e("b",null,"Chưa có buổi phỏng vấn nào đủ chắc"),"Máy chủ đang tìm và chấm, quay lại sau ít phút."))}
+ else if(D.videos.length<(D.size||10)){b.hidden=false;b.textContent=(D.videos.length?"Mới có "+D.videos.length+" buổi đủ chắc để xếp hạng, không độn cho đủ "+(D.size||10)+". ":"Chưa có buổi nào đủ chắc để xếp hạng. ")+(D.rest&&new Date(D.rest)>n?"Hôm nay đã hết phần AI của bảng này, máy chấm tiếp từ "+gio(D.rest,{hour:"2-digit",minute:"2-digit"})+".":"Máy tìm và chấm tiếp mỗi giờ.")}}
+function ve(){dauTrang();$("ds").replaceChildren(D.videos.length?e("ul",{class:"ds"},D.videos.map(the)):e("div",{class:"trong"},e("b",null,"Chưa có buổi phỏng vấn nào đủ chắc"),D.rest&&new Date(D.rest)>Date.now()?"Máy chấm tiếp từ "+luc(D.rest)+".":"Máy chủ đang tìm và chấm, quay lại sau ít phút."))}
 function bieuDo(h){
  if(h.length<2)return e("p",{class:"phu"},"Mới có một lần cập nhật, chưa đủ để vẽ biểu đồ.");
  const W=480,C=190,L=34,P=14,T=14,B=26,t=h.map(x=>+new Date(x[0])),r=h.map(x=>x[1]),max=Math.max(5,...r),min=1,N="http://www.w3.org/2000/svg";

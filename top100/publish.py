@@ -5,7 +5,7 @@ import shutil
 from datetime import timedelta
 
 from . import scoring as S
-from .hours import pacific
+from .hours import pacific, renew
 from .judge import TOPICS
 
 VERSION = 1
@@ -45,7 +45,7 @@ def publish(data, store, cfg, now, rows, bad, run):
             "scores": [[x["at"], x["q"], x["conf"], x["why"]] for x in store.q("select * from score_log where video = ? order by at", r["id"])][-40:], "same_as_this": [i for i, k in run.twins.items() if k == r["id"]]}
         write(os.path.join(data, "video", r["id"] + ".json"), {"v": VERSION, "updated": now.isoformat(), **d}); keep.add(r["id"] + ".json")
     nxt = now + timedelta(minutes=60); one = lambda sql: store.one("select count(*) n from videos" + sql)["n"]
-    write(os.path.join(data, "bang.json"), {"v": VERSION, "updated": now.isoformat(), "next": nxt.isoformat(), "every": 60, "tz": "Asia/Ho_Chi_Minh", "size": run.board["size"], "companies": list(cfg["companies"]), "token": tokens(store, now, run),
+    write(os.path.join(data, "bang.json"), {"v": VERSION, "updated": now.isoformat(), "next": nxt.isoformat(), "every": 60, "tz": "Asia/Ho_Chi_Minh", "size": run.board["size"], "companies": list(cfg["companies"]), "token": tokens(store, now, run), "rest": renew(now).isoformat() if run.ai.dry() else None,
         "counts": {"seen": one(""), "main": len(rows), "wait": len(run.pool) - len(run.keep), "queue": one(" where state = 'new'"), "scored": len(run.table), "same": len(run.twins), "fit": len(run.pool)},
         "names": {"criteria": S.NAMES, "weights": S.WEIGHTS, "topics": TOPICS, "formats": {"interview": "Phỏng vấn"}, "penalties": S.PENALTY_NAMES}, "formula": {"q": round(.8 - w, 3), "f": .1, "m": .1, "h": w}, "videos": [card(r) for r in rows],
         "boards": {"live": ids, "interviews": ids} | {k: [] for k in ("must", "research", "agents", "coding", "howto", "agi", "risers", "fallers", "new", "breaking", "valuable")}, "wait": [], "guess": [], "out": [], "learn": None}) # các mục trống để app bản cũ vẫn mở được bảng

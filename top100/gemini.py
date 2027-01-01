@@ -36,6 +36,7 @@ class Gemini:
         self.net, self.store, self.key, self.day, self.daily, self.video_daily = net, store, key, day, daily, video_daily
         self.cap, self.share = tokens, share; self.log, self.clock, self.api, self.gap, self.tpm = log, net.clock, api, gap, tpm; self.tokens = {}; self.last = {}; self.models = None; self.off = {} # mô hình đang treo nghỉ hết lượt này, mô hình báo quá tải nghỉ ít giây
         self.spent = {"câu": 0, "vào": 0, "ra": 0, "nghĩ": 0, "giây": 0}
+        self.full = False # có câu không hỏi được vì hết phần token
         self.paid = False # khoá thuộc gói trả phí thì ngừng hẳn
 
     def limit(self, m):
@@ -66,7 +67,15 @@ class Gemini:
             else:
                 _, _, b = self.net.json(self.api + "models", {"pageSize": 1000}, headers=self._h())
                 self.models = choose([m["name"] for m in b.get("models", []) if "generateContent" in m.get("supportedGenerationMethods", [])]); self.store.keep("gemini-models|" + self.day, "", json.dumps(self.models), now)
-        return [m for m in self.models[role] if not self.store.used(self.day, "het:" + m) and self.off.get(m, -1e9) <= self.clock() and self.store.used(self.day, "luot:" + m) < self.limit(m).get("rpd", 1e9) and self.store.used(self.day, "top10:" + m) < (self.part(m, "rpd") or 1e9)]
+        return [m for m in self.models[role] if self.off.get(m, -1e9) <= self.clock() and self.alive(m)]
+
+    def alive(self, m):
+        """Hôm nay còn được hỏi mô hình này không: Google chưa báo hết, chưa tới hạn mức ngày, chưa quá phần của TOP 10."""
+        return not self.store.used(self.day, "het:" + m) and self.store.used(self.day, "luot:" + m) < self.limit(m).get("rpd", 1e9) and self.store.used(self.day, "top10:" + m) < (self.part(m, "rpd") or 1e9)
+
+    def dry(self):
+        """Phần AI của hôm nay đã hết, phải đợi sang ngày mới. Quá tải nhất thời thì không tính."""
+        return self.full or self.tokens_left() < 2000 or self.store.used(self.day, "ai") >= self.daily or self.models is not None and not any(self.alive(m) for x in self.models.values() for m in x)
 
     def left(self): return int(max(0, self.video_daily - self.store.used(self.day, "video")))
 
@@ -116,7 +125,7 @@ class Gemini:
                     need = self.guess(prompt, clips); held = sum(x[4] for x in going.values()) # câu đang chờ trả lời thì giữ chỗ trước
                     if need + held > self.tokens_left():
                         if going: todo.insert(0, (i, n, bad)); break # câu đang chờ có thể tốn ít hơn dự tính, đợi rồi tính lại
-                        out[i] = (None, FULL); continue
+                        out[i] = (None, FULL); self.full = True; continue
                     m = min(names, key=lambda m: (self.last.get(m, -1e9), names.index(m))); self._pace(m, need); self.tokens[m].append((self.clock(), need)); self.store.use(self.day, "ai"); self.store.use(self.day, "luot:" + m); self.store.use(self.day, "top10:" + m); self.spent["câu"] += 1
                     if sec and n == 0: self.store.use(self.day, "video", sec); self.spent["giây"] += sec
                     going[pool.submit(self.net.json, self.api + f"models/{m}:generateContent", body=self._body(prompt, schema, clips, self.think), headers=self._h(), timeout=100, tries=1)] = (i, n + 1, bad, m, need)

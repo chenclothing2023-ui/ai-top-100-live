@@ -28,7 +28,7 @@ from .youtube import NoQuota, YouTube, find
 
 EVERY = 60 # phút
 LIMIT = 25 * 60 # giây: quá mức này thì không bắt đầu chấm thêm video, để lượt nào cũng kịp xếp hạng và đăng bảng
-LOT, WAIT = 30, 6 # sàng tiêu đề mỗi câu tối đa 30 video; bảng đã đủ thì gom lại, 6 giờ mới hỏi một lần
+LOT, LOTS, WAIT = 30, 2, 6 # sàng tiêu đề mỗi câu tối đa 30 video, mỗi lượt hai câu để còn token mà xem; bảng đã đủ thì gom lại, 6 giờ mới hỏi một lần
 BOARD = 2 # đời của bảng. Bảng TOP 100 cũ là đời 1, thứ hạng của nó không đem so với bảng này được
 
 
@@ -97,10 +97,12 @@ class Run:
 
     # ---- Đọc tiêu đề: có phải buổi phỏng vấn trọn vẹn với đúng người không
     def triage(self):
-        rows = sorted(map(dict, self.store.q("select * from videos where state = 'new'")), key=lambda v: (-self.who.near(v), -S.when(v["published"]).timestamp(), v["id"])); last = self.store.note("lần sàng")
+        nums = self.store.stats(); hot = lambda v: S.freshness("fast", S.when(v["published"]), self.now) + (self.pull(nums.get(v["id"]), v["published"]) or 0) # số liệu YouTube, không tốn token
+        rows = sorted(map(dict, self.store.q("select * from videos where state = 'new'")), key=lambda v: (-self.who.near(v), -hot(v), v["id"])); last = self.store.note("lần sàng"); wait = self.store.note("còn chờ") or 0
         if not rows: return
+        if wait >= 2 * self.core["fresh"]: self.log(f"Còn {wait} buổi đáng xem đang chờ, chưa cần hỏi thêm {len(rows)} tiêu đề"); return
         if len(rows) < LOT // 2 and len(self.pick) >= self.board["size"] and last and self.now - S.when(last) < timedelta(hours=WAIT): self.log(f"{len(rows)} tiêu đề mới, gom thêm rồi mới hỏi AI một lần cho đỡ tốn"); return
-        lots = [rows[k:k + LOT] for k in range(0, len(rows), LOT)][:4]; bad = ""; n = [0, 0]
+        lots = [rows[k:k + LOT] for k in range(0, len(rows), LOT)][:LOTS]; bad = ""; n = [0, 0]
         for lot, (r, m) in zip(lots, self.ai.many([(*sift_job(lot, self.cfg), []) for lot in lots], self.now)):
             if r is None: bad = m; continue
             by = {x["n"]: x for x in r["videos"]}; self.worked = True; self.store.note("lần sàng", self.now.isoformat())
@@ -197,7 +199,7 @@ class Run:
             if not jobs or self.ai.clock() - self.start > LIMIT: break
             t = self.ai.clock(); got = self.look(jobs, wave); self.learn(); self.log(f"Đợt {wave + 1}: chấm {got} trong {len(jobs)} lượt cần chấm, {self.ai.clock() - t:.0f} giây")
             if not got: break
-        self.done["seconds"] = self.ai.clock() - began
+        self.done["seconds"] = self.ai.clock() - began; self.store.note("còn chờ", sum(x[1] >= self.core["chance"] and self.vids[i]["tries"] < 2 for i, x in self.fresh.items()))
         self.log(f"Có {len(self.pool)} buổi phỏng vấn đúng người, đã chấm {len(self.table)}, đủ chắc {len(self.keep)}. Lượt này chấm {self.done['fresh']} buổi mới, chấm thêm {self.done['again']} lượt, bỏ qua {self.done['skipped']} buổi khó vào bảng")
 
     def lesson(self):
