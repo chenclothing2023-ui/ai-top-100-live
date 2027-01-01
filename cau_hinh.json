@@ -118,7 +118,7 @@
  "min_seconds": 60,
  "max_seconds": 21600,
  "languages": ["en", "vi"],
- "triage_batches": 2,
+ "triage_batches": 0,
  "interests": {
   "topics": ["models", "agents", "automation", "coding", "agi", "research", "robotics", "safety", "benchmark", "work", "future", "prompting", "skills", "repos"],
   "companies": ["OpenAI", "Anthropic", "Google DeepMind", "DeepMind", "Google", "xAI", "DeepSeek", "NVIDIA", "Meta AI", "Meta", "Microsoft", "Qwen", "Alibaba", "Mistral", "Mistral AI", "Perplexity"],
@@ -135,7 +135,7 @@
   "video_minutes_per_day": 465
  },
  "arena": {
-  "on": true,
+  "on": false,
   "season": 2,
   "pool": 200,
   "leaders": 100,
