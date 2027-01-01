@@ -128,7 +128,7 @@ class Gemini:
                         out[i] = (None, FULL); self.full = True; continue
                     m = min(names, key=lambda m: (self.last.get(m, -1e9), names.index(m))); self._pace(m, need); self.tokens[m].append((self.clock(), need)); self.store.use(self.day, "ai"); self.store.use(self.day, "luot:" + m); self.store.use(self.day, "top10:" + m); self.spent["câu"] += 1
                     if sec and n == 0: self.store.use(self.day, "video", sec); self.spent["giây"] += sec
-                    going[pool.submit(self.net.json, self.api + f"models/{m}:generateContent", body=self._body(prompt, schema, clips, self.think), headers=self._h(), timeout=100, tries=1)] = (i, n + 1, bad, m, need)
+                    going[pool.submit(self.net.json, self.api + f"models/{m}:generateContent", body=self._body(prompt, schema, clips, self.think), headers=self._h(), timeout=60, tries=1)] = (i, n + 1, bad, m, need)
                 if not going: break
                 for f in wait(going, return_when=FIRST_COMPLETED)[0]:
                     i, n, bad, m, need = going.pop(f); why = ""
