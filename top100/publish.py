@@ -39,7 +39,7 @@ def tokens(store, now, run):
 
 def rounds(r):
     """Các lượt chấm, kèm điều học trò đoán, để người xem thấy điểm cuối từ đâu ra."""
-    return [*r["looks"], {"a": None, "b": None, "sec": 0, "note": "Đoán từ tiêu đề, mô tả, kênh, khách mời, sức hút và những video đã chấm.", "q": round(r["guess"], 1), "judge": f"Máy đoán trước, nặng {round(100 * r['weight'])} % trong điểm chất lượng"}]
+    return [*r["looks"], {"a": None, "b": None, "sec": 0, "note": "Đoán từ tiêu đề, mô tả, kênh, khách mời, sức hút và những video đã chấm.", "q": r["thought"], "judge": f"Máy đoán trước, nặng {round(100 * r['weight'])} % trong điểm chất lượng"}]
 
 
 def publish(data, store, cfg, now, rows, bad, run):
@@ -52,7 +52,7 @@ def publish(data, store, cfg, now, rows, bad, run):
     nxt = now + timedelta(minutes=60); one = lambda sql: store.one("select count(*) n from videos" + sql)["n"]
     write(os.path.join(data, "bang.json"), {"v": VERSION, "updated": now.isoformat(), "next": nxt.isoformat(), "every": 60, "tz": "Asia/Ho_Chi_Minh", "size": run.board["size"], "companies": list(cfg["companies"]), "token": tokens(store, now, run), "rest": renew(now).isoformat() if run.ai.dry() else None,
         "counts": {"seen": one(""), "main": len(rows), "wait": len(run.pool) - len(run.keep), "queue": one(" where state = 'new'"), "scored": sum(bool(r["looks"]) for r in run.table.values()), "same": len(run.twins), "fit": len(run.pool)},
-        "names": {"criteria": S.NAMES, "weights": S.WEIGHTS, "topics": TOPICS, "formats": {"interview": "Phỏng vấn"}, "penalties": S.PENALTY_NAMES}, "formula": {"q": round(.8 - w, 3), "f": .1, "m": .1, "h": w}, "videos": [card(r) for r in rows],
+        "names": {"criteria": S.NAMES, "weights": S.WEIGHTS, "topics": TOPICS, "formats": {"interview": "Phỏng vấn"}, "penalties": S.PENALTY_NAMES}, "formula": {"q": round(.8 - w, 3), "f": .1, "m": .1, "h": w}, "scale": {"average": run.scale.mid, "best": run.scale.top}, "videos": [card(r) for r in rows],
         "boards": {"live": ids, "interviews": ids} | {k: [] for k in ("must", "research", "agents", "coding", "howto", "agi", "risers", "fallers", "new", "breaking", "valuable")}, "wait": [], "guess": [], "out": [], "learn": None}) # các mục trống để app bản cũ vẫn mở được bảng
     write(os.path.join(data, "trang-thai.json"), {"v": VERSION, "ok": True, "updated": now.isoformat(), "next": nxt.isoformat(), "tried": now.isoformat(), "why": "; ".join(bad)[:300]})
     folder = os.path.join(data, "video")

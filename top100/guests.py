@@ -51,8 +51,8 @@ class Guests:
         if not self.who(t["guest"]) and not self.company(t): return STRANGER
 
     def fame(self, t):
-        """Mức nổi bật của khách, thay cho 'hợp chủ đề': người trong nhóm nổi bật nhất 100, người có trong danh sách 75, người khác của các công ty trên 50."""
-        l = self.who(t.get("guest", "")); return 100.0 if any(n in self.stars for n in l) else 75.0 if l else 50.0
+        """Mức nổi bật của khách, thay cho 'hợp chủ đề': người trong nhóm nổi bật nhất 100, người có trong danh sách 85, người khác của các công ty trên 70."""
+        l = self.who(t.get("guest", "")); return 100.0 if any(n in self.stars for n in l) else 85.0 if l else 70.0
 
     def key(self, t): return (self.who(t.get("guest", "")) or [plain(t.get("guest", ""))])[0]
 

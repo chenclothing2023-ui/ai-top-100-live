@@ -114,7 +114,7 @@ const ngay=s=>gio(s,{day:"2-digit",month:"2-digit",year:"numeric"});
 function dai(s){const h=Math.floor(s/3600),m=Math.floor(s%3600/60),g=String(s%60).padStart(2,"0");return h?h+":"+String(m).padStart(2,"0")+":"+g:m+":"+g}
 /* Số liệu công khai của YouTube, giữ nguyên, chỉ viết gọn */
 const gon=n=>n>=1e6?so(n/1e6)+" triệu":n>=1e4?so(n/1e3,0)+" nghìn":so(n,0);
-const luot=n=>n&&n.views!=null?[gon(n.views)+" lượt xem",n.comments!=null?gon(n.comments)+" bình luận":null,n.live?"có lúc "+gon(n.live)+" người xem trực tiếp":null].filter(Boolean).join(" · "):"";
+const luot=n=>n&&n.views!=null?[gon(n.views)+" lượt xem",n.likes!=null&&n.views>0?so(100*n.likes/n.views)+" % người xem bấm thích":null,n.comments!=null?gon(n.comments)+" bình luận":null,n.live?"có lúc "+gon(n.live)+" người xem trực tiếp":null].filter(Boolean).join(" · "):"";
 const maTot=i=>/^[\w-]{11}$/.test(i);
 function bd(m){
  if(!m||m.state==="none")return e("span",{class:"bd",title:"Chưa đủ lịch sử để so"},"chưa có");
@@ -133,7 +133,7 @@ function the(v){
   e("span",{class:"ly"},v.headline,v.use?e("em",null,"Bạn dùng được gì: "+v.use):null)))}
 const ct=()=>{const f=D.formula;return"Điểm = "+[["chất lượng nội dung",f.q],["độ mới",f.f],["độ nổi bật của khách mời",f.m],["sức hút",f.h]].filter(x=>x[1]).map(x=>so(x[1]*100,0)+" % "+x[0]).join(" + ")+" − điểm phạt."};
 function dauTrang(){
- $("cong-thuc").textContent=ct()+(D.formula.h?" Sức hút tính từ lượt xem, bình luận và số người xem trực tiếp. Các con số này lấy từ YouTube, còn điểm là của riêng AI TOP 10, không phải của YouTube.":"");
+ $("cong-thuc").textContent=ct()+(D.formula.h?" Sức hút tính từ tỷ lệ lượt thích trên lượt xem, lượt xem, bình luận và số người xem trực tiếp. Các con số này lấy từ YouTube, còn điểm là của riêng AI TOP 10, không phải của YouTube.":"")+(D.scale?" Chất lượng chấm theo thang so sánh: buổi phỏng vấn trung bình "+so(D.scale.average,0)+" điểm, nhóm hay nhất "+so(D.scale.best,0)+" điểm.":"");
  const k=D.token;$("token").textContent=k?"Phần Gemini dành cho bảng này là "+Math.round(k.share*100)+" %, phần còn lại để dịch phim. Hôm nay bảng đã dùng "+so(k.used,0)+" trong "+so(k.cap,0)+" token Gemini"+(k.other&&k.other.tokens?", và "+so(k.other.tokens,0)+" token của AI miễn phí khác (không tính vào phần này).":"."):"";
  const n=Date.now(),cu=(n-new Date(D.updated))/3600e3;
  $("gio").textContent="Cập nhật "+luc(D.updated)+" giờ Việt Nam, lần tới "+(new Date(D.next)>n?"khoảng "+gio(D.next,{hour:"2-digit",minute:"2-digit"}):"sắp chạy");

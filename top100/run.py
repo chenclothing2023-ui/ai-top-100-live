@@ -34,14 +34,14 @@ LOT, LOTS, WAIT = 30, 2, 6 # sàng tiêu đề mỗi câu tối đa 30 video, m�
 READ, RATE, TITLES = 30, 20, .4 # AI khác đọc mỗi câu 30 tiêu đề, chấm từ chữ mỗi câu 20 video; đọc tiêu đề lấy nhiều nhất bốn phần mười số câu của lượt
 PATIENCE = 12 # giờ: AI khác mới nghỉ chưa lâu thì để tiêu đề chờ nó, không đem token Gemini ra đọc thay
 DRIFT = 3.0 # học trò đổi ý chưa tới chừng này điểm thì giữ điều nó đoán lúc trước, để thứ hạng không nhấp nhổm theo từng lần học lại
-BOARD = 3 # đời của bảng. Đời 1 là TOP 100, đời 2 phải đợi Gemini chấm xong mới xếp. Luật khác thì thứ hạng không đem so với nhau được
+BOARD = 4 # đời của bảng. Đời 1 là TOP 100, đời 2 phải đợi Gemini chấm xong mới xếp, đời 3 chưa có thang so sánh. Luật khác thì thứ hạng không đem so với nhau được
 
 
 class Run:
     def __init__(self, store, yt, ai, free, cfg, now, log):
         self.free = free; self.store, self.yt, self.ai, self.cfg, self.now, self.log, self.bad, self.worked = store, yt, ai, cfg, now, log, [], False
         self.start = ai.clock(); self.core = {"seconds": 45, "batch": 5, "fresh": 12, "looks": 3, "waves": 4, "chance": .2, "noise": 50.0, **cfg.get("core", {})}; self.board = {"size": 10, "same_person": 2, "each_company": 1, "least": 50, **cfg.get("board", {})}
-        self.who = Guests(cfg); self.done = {"fresh": 0, "again": 0, "skipped": 0, "seconds": 0.0}; self.table = {}; self.pick = []
+        self.trusted = set(cfg.get("channels", {}).values()); self.scale = S.Scale(cfg.get("scale")); self.who = Guests(cfg); self.done = {"fresh": 0, "again": 0, "skipped": 0, "seconds": 0.0}; self.table = {}; self.pick = []
 
     def step(self, name, f):
         """Một bước hỏng thì ghi lại rồi làm tiếp bước sau; hỏng hết thì cả lượt coi như thất bại và bảng cũ được giữ."""
@@ -182,13 +182,20 @@ class Run:
     # ---- Lõi chấm: đoán trước, xem lướt, tự đo độ chắc, chỉ xem thêm khi cần
     def pull(self, stats, published): return S.popularity(stats, S.when(published), self.now, self.cfg.get("popularity", {})) if published else None
 
+    def quiet(self, v):
+        """
+        Kênh lạ, ít người xem: thường là nơi chép lại buổi nói chuyện cũ của người khác, mà mô tả vẫn hay nên học trò đoán điểm rất cao. Điểm đoán không đủ để đưa chúng lên bảng, và cũng không đáng tốn token Gemini.
+        Có thêm người xem, hay kênh được ghi vào danh sách channels, thì lại xếp hạng như thường.
+        """
+        return v["channel_id"] not in self.trusted and ((self.nums.get(v["id"]) or {}).get("views") or 0) < self.board.get("quiet_views", 0)
+
     def learn(self):
         """
         Học lại từ mọi lượt chấm đã có, không gọi AI: thói quen của từng giám khảo, sai số của một lượt chấm, và học trò đoán điểm.
         Rồi tính lại điểm, độ tin cậy của mọi buổi đã xem, chọn 10 video, và đoán cơ hội vào bảng của những buổi chưa xem.
         """
         self.nums = self.store.stats(); looks = self.store.looks(); vids = {v["id"]: v for v in map(dict, self.store.q("select * from videos where title <> '' and state in ('triaged', 'seen', 'away')"))}; seen = {i: x for i, x in looks.items() if i in vids}
-        tri = {i: json.loads(v["triage"] or "{}") for i, v in vids.items()}; texts = L.level(self.store.texts()); self.habit = L.habits({i: [(x["judge"], x["q"]) for x in l] for i, l in seen.items()}); hs = {i: self.pull(self.nums.get(i), v["published"]) for i, v in vids.items()}
+        tri = {i: json.loads(v["triage"] or "{}") for i, v in vids.items()}; texts = L.level(self.store.texts()); self.habit = L.habits({i: [(x["judge"], S.quality(x["criteria"])) for x in l] for i, l in seen.items()}); hs = {i: self.pull(self.nums.get(i), v["published"]) for i, v in vids.items()}
         mine = {i for i, v in vids.items() if v["state"] != "away" and self.who.refuse(tri[i]) is None}; self.pool = mine # video ngoài bảng đã chấm trước đây chỉ dùng để học
         folded = {i: fold(vids[i], tri[i], l, self.habit, self.who.company(tri[i])) for i, l in seen.items()}; self.noise, self.pairs = L.scatter({i: r["fair"] for i, r in folded.items()}, self.core["noise"])
         rows = [(L.features(vids[i], tri[i], hs[i], texts.get(i)), sum(r["fair"]) / len(r["fair"]), len(r["fair"])) for i, r in folded.items()]; was = getattr(self, "lessons", None); self.lessons = (rows, self.noise); self.pupil = p = self.pupil if was == self.lessons else L.Student(rows, self.noise); w = self.cfg.get("popularity", {}).get("weight", 0); self.table = {}
@@ -198,13 +205,13 @@ class Run:
             if not any(R.again(k, self.as_(i)) for k in known): talks.append((i, unseen(vids[i], tri[i], self.who.company(tri[i]), intro.get(i), vids[i]["checked"]), p.guess(L.features(vids[i], tri[i], hs[i], texts.get(i))) if p.w else p.mean + .12 * (tri[i].get("k", 50) - 60))) # buổi đã chấm ở kênh khác thì thôi
         for i, r, g in talks:
             n, was = prior.get(i, (-1, 0)); g = was if n == len(r["fair"]) and abs(was - g) < DRIFT else g; r["guess"] = round(g, 2)
-            r["key"] = self.who.key(tri[i]); q, r["confidence"], r["margin"], r["weight"] = L.blend(r["fair"], g, p.sd, self.noise); settle(r, q); r["score"] = self.score(r, tri[i]); r["status"] = S.status(r["confidence"], r["doubt"]); r["status"] = "check" if r["status"] == "main" and not r["looks"] and i not in intro else r["status"]; r["tier"] = S.tier(r["score"]); self.table[i] = r
+            r["key"] = self.who.key(tri[i]); q, r["confidence"], r["margin"], r["weight"] = L.blend(r["fair"], g, p.sd, self.noise); settle(r, q, self.scale); r["thought"] = round(self.scale(g), 1); r["score"] = self.score(r, tri[i]); r["status"] = S.status(r["confidence"], r["doubt"]); r["status"] = "quiet" if not r["looks"] and self.quiet(vids[i]) else "check" if r["status"] == "main" and not r["looks"] and i not in intro else r["status"]; r["tier"] = S.tier(r["score"]); self.table[i] = r
         b = self.board; firms = list(self.cfg["companies"]); top = lambda l: R.choose(l, b["size"], b["same_person"], firms, b["each_company"], b["least"]); self.keep, self.twins = R.dedupe([r for r in self.table.values() if r["status"] == "main"]); self.pick = top(self.keep); self.fresh = {}
         self.ask = [r for r in top(R.dedupe([r for r in self.table.values() if r["status"] in ("main", "check")])[0]) if r["status"] == "check"] # buổi đáng vào bảng, chỉ còn chờ xác nhận khách có mặt
         self.need = lambda i, v: R.need({"id": i, "key": self.who.key(tri[i]), "company": self.who.company(tri[i])}, self.pick, b["size"], b["same_person"], firms, b["each_company"])
         step = p.sd ** 2 / math.sqrt(p.sd ** 2 + self.noise) # một lượt xem thường kéo điểm chất lượng đi chừng này
         for i, r in self.table.items():
-            if not r["looks"]: mu = r["score"]; sd = math.hypot((.8 - w) * step, 1.5); line = self.need(i, r); self.fresh[i] = (mu, 1.0 if line is None else 1 - L.phi((line - mu) / sd), sd)
+            if not r["looks"] and r["status"] != "quiet": mu = r["score"]; sd = math.hypot((.8 - w) * step * self.scale.gain, 1.5); line = self.need(i, r); self.fresh[i] = (mu, 1.0 if line is None else 1 - L.phi((line - mu) / sd), sd)
         self.vids = vids; self.models = {i: {x["model"] for x in l} for i, l in seen.items()}; self.past = {i: [(x["a"], x["b"]) for x in l if x.get("b")] for i, l in seen.items()}
 
     def plan(self, wave):
@@ -322,7 +329,7 @@ def upgrade(store):
     """Kho của đời bảng trước: bỏ các bảng dữ liệu không dùng nữa, và bắt đầu lịch sử thứ hạng mới, vì hạng trong 100 video đem so với hạng trong 10 video sẽ thành biến động giả. Các lượt chấm cũ vẫn giữ."""
     if store.note("đời bảng") == BOARD: return
     for t in ("profiles", "elo", "cups", "entries", "matches", "arena_snaps", "arena_runs", "quick"): store.do(f"drop table if exists {t}")
-    for t in ("snaps", "snap_rows", "board", "score_log", "results"): store.do(f"delete from {t}")
+    for t in ("snaps", "snap_rows", "board", "score_log", "results", "priors"): store.do(f"delete from {t}")
     store.note("đời bảng", BOARD)
 
 

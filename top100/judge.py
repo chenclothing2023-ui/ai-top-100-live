@@ -161,10 +161,11 @@ def unseen(v, t, org, intro, at):
         "headline": (f"Chưa xem video, theo mô tả: {intro['note']}" if intro else UNSEEN)[:260], "use": intro["use"] if intro else "", "told": True, "criteria": {}, "q": 0.0, "penalty": 0, "penalties": [], "spread": 0.0, "doubt": False, "fake": False, "how": "guess", "fair": [], "watched": 0, "coverage": 0.0, "repos": [], "points": [], "looks": [], "judged": at}
 
 
-def settle(r, q):
-    """Đưa điểm chất lượng về điểm đã ghép với học trò. Tám tiêu chí cùng nhích một mức, nên vẫn khớp công thức và vẫn giữ chỗ mạnh chỗ yếu mà AI thấy khi xem."""
-    if not r["criteria"]: r["q"] = round(S.clamp(q), 2); return
-    d = q - r["q"]; r["criteria"] = {k: round(S.clamp(x + d), 1) for k, x in r["criteria"].items()}; r["q"] = round(S.quality(r["criteria"]), 2)
+def settle(r, q, scale):
+    """Đưa điểm chất lượng về điểm đã ghép với học trò, trên thang so sánh. Tám tiêu chí đi theo nên vẫn khớp công thức và vẫn giữ chỗ mạnh chỗ yếu mà AI thấy khi xem."""
+    r["q"] = round(scale(q), 2); r["margin"] = round(r["margin"] * scale.gain, 1)
+    for x in r["looks"]: x["q"] = round(scale(x["q"]), 1)
+    if r["criteria"]: r["criteria"] = scale.criteria(r["criteria"], r["q"]); r["q"] = round(S.quality(r["criteria"]), 2)
 
 
 def fold(v, t, looks, habit, org=""):

@@ -1,8 +1,10 @@
-"""Công thức chấm điểm V2.0. Chỉ có phép tính, không gọi mạng, để kiểm thử được từng con số."""
+"""Công thức chấm điểm V4.0. Chỉ có phép tính, không gọi mạng, để kiểm thử được từng con số."""
 import math
 from datetime import datetime
 
-WEIGHTS = {"A": .25, "K": .20, "I": .15, "N": .10, "U": .10, "E": .10, "T": .05, "O": .05}
+# Tỉ trọng theo việc AI chấm được tới đâu khi chỉ xem vài đoạn ngắn. Đo trên 108 lượt xem của 49 buổi phỏng vấn: dùng được vào việc là điều các lượt chấm đồng ý với nhau nhất,
+# còn đúng hay sai thì gần như mỗi lượt nói một kiểu, vì nghe 30 giây không kiểm chứng được. Đời trước lại cho phần ấy nặng nhất (25 %).
+WEIGHTS = {"A": .10, "K": .20, "I": .10, "N": .10, "U": .25, "E": .10, "T": .05, "O": .10}
 NAMES = {
     "A": "Độ chính xác và bằng chứng", "K": "Giá trị kiến thức chuyên sâu", "I": "Tầm quan trọng với ngành AI", "N": "Tính mới của kiến thức",
     "U": "Khả năng ứng dụng thực tế", "E": "Chiều sâu chuyên môn", "T": "Hiệu quả thời gian xem", "O": "Tính độc lập và khách quan",
@@ -15,7 +17,7 @@ PENALTY_NAMES = {"title_mismatch": "Tiêu đề hứa điều nội dung không 
                  "hidden_ai": "Dùng giọng hay hình do AI làm mà không nói", "no_risk_note": "Hướng dẫn việc rủi ro mà không cảnh báo"}
 MAX_PENALTY = 20
 # Kiến thức còn hữu ích một nửa sau bao nhiêu ngày
-HALF_LIFE = {"news": 21, "fast": 120, "slow": 365, "timeless": 1460}
+HALF_LIFE = {"news": 21, "fast": 180, "slow": 365, "timeless": 1460}
 
 
 def clamp(x, lo=0.0, hi=100.0):
@@ -25,14 +27,35 @@ def clamp(x, lo=0.0, hi=100.0):
 
 
 def quality(c):
-    """Q = 0.25A + 0.20K + 0.15I + 0.10N + 0.10U + 0.10E + 0.05T + 0.05O"""
+    """Q = 0.10A + 0.20K + 0.10I + 0.10N + 0.25U + 0.10E + 0.05T + 0.10O"""
     return sum(w * clamp(c[k]) for k, w in WEIGHTS.items())
+
+
+class Scale:
+    """
+    Đổi điểm AI chấm sang thang so sánh giữa các buổi phỏng vấn: buổi trung bình là 78, nhóm hay nhất là 99. Đường thẳng, nên buổi nào hay hơn vẫn hơn.
+    Vì sao cần: AI được dặn chấm gắt, lại chỉ xem vài đoạn, nên điểm của hàng trăm buổi chen nhau trong vài điểm quanh 59. Để nguyên thì chất lượng trên giấy nặng 70 % mà chỉ quyết định 28 % thứ hạng, ngày đăng quyết định 52 %.
+    Các mốc ghi cố định trong cau_hinh.json (scale), không tính lại mỗi giờ, để điểm không tự nhúc nhích khi danh sách dài ra.
+    """
+    def __init__(self, cfg=None):
+        c = {"average": 50, "best": 100, "shown_average": 50, "shown_best": 100, "usual": {}, **(cfg or {})}
+        self.a, self.mid = float(c["average"]), float(c["shown_average"]); self.gain = (c["shown_best"] - c["shown_average"]) / (c["best"] - c["average"]); self.top = float(c["shown_best"]); self.usual = c["usual"]
+        if not self.gain > 0: raise ValueError("scale trong cau_hinh.json: mốc hay nhất phải cao hơn mốc trung bình")
+    def __call__(self, q): return clamp(self.mid + (float(q) - self.a) * self.gain)
+    def criteria(self, c, q):
+        """Tám tiêu chí trên thang mới: mỗi tiêu chí so với mức thường gặp của chính nó ở các buổi phỏng vấn, rồi cùng nhích một mức sao cho tính theo công thức thì đúng bằng q."""
+        base = {k: self.mid + x - self.usual.get(k, self.a) for k, x in c.items()}; lo, hi = -250.0, 250.0
+        for _ in range(60):
+            d = (lo + hi) / 2
+            if quality({k: x + d for k, x in base.items()}) < q: lo = d
+            else: hi = d
+        return {k: round(clamp(x + hi), 1) for k, x in base.items()}
 
 
 def rank_score(q, f, m, p, h=None, w=0.0):
     """
     R = MAX(0, MIN(100, (0.8 − w)Q + 0.1F + 0.1M + wH − P))
-    H là sức hút (lượt xem, lượt xem trực tiếp, bình luận), w là tỉ trọng đặt trong cau_hinh.json. Video không có số liệu thì không được lợi cũng không bị thiệt: phần w trả về cho Q.
+    H là sức hút (tỷ lệ lượt thích, lượt xem, lượt xem trực tiếp, bình luận), w là tỉ trọng đặt trong cau_hinh.json. Video không có số liệu thì không được lợi cũng không bị thiệt: phần w trả về cho Q.
     """
     if h is None: h = q
     return max(0.0, min(100.0, (.8 - w) * clamp(q) + .1 * clamp(f) + .1 * clamp(m) + w * clamp(h) - max(0.0, float(p))))
@@ -41,14 +64,17 @@ def rank_score(q, f, m, p, h=None, w=0.0):
 def popularity(stats, published, now, cfg):
     """
     H: sức hút 0–100. Tính theo bậc mười, vì hơn nhau một triệu hay hai triệu lượt xem không nói lên gì nhiều.
-    Lượt xem: nửa theo tổng (3 triệu là đủ điểm), nửa theo mỗi ngày (100 nghìn là đủ điểm) để video mới không thua thiệt. Bình luận: 30 nghìn là đủ điểm. Người xem trực tiếp cùng lúc, lấy mức cao nhất đo được: 100 nghìn là đủ điểm.
-    Con số nào không có (không phát trực tiếp, tắt bình luận) thì chia lại tỉ trọng cho những con số còn lại.
+    Lượt xem: nửa theo tổng (1 triệu là đủ điểm), nửa theo mỗi ngày (30 nghìn là đủ điểm) để video mới không thua thiệt. Bình luận: 5 nghìn là đủ điểm. Người xem trực tiếp cùng lúc, lấy mức cao nhất đo được: 20 nghìn là đủ điểm.
+    Tỷ lệ lượt thích trên lượt xem: 1 % là mức giữa của các buổi phỏng vấn, được 81 điểm; từ 2 % là đủ điểm; 0,1 % chỉ được 19 điểm. Nó không phụ thuộc kênh lớn hay nhỏ, và lộ ra những video nhiều lượt xem nhờ quảng cáo mà ít ai thích.
+    Ít lượt xem thì tỷ lệ còn hên xui, nên coi như đã có sẵn 1.000 lượt xem ở mức giữa.
+    Con số nào không có (không phát trực tiếp, tắt bình luận, ẩn lượt thích) thì chia lại tỉ trọng cho những con số còn lại.
     """
     if not stats or stats.get("views") is None: return None
     log = lambda n, full: 100 * min(1.0, math.log10(1 + max(0, n)) / math.log10(1 + full)); days = max(1.0, (now - published).total_seconds() / 86400)
-    got = {"views": (log(stats["views"], 3e6) + log(stats["views"] / days, 1e5)) / 2}
-    if stats.get("comments") is not None: got["comments"] = log(stats["comments"], 3e4)
-    if stats.get("live"): got["live"] = log(stats["live"], 1e5)
+    got = {"views": (log(stats["views"], 1e6) + log(stats["views"] / days, 3e4)) / 2}
+    if stats.get("comments") is not None: got["comments"] = log(stats["comments"], 5e3)
+    if stats.get("likes") is not None and stats["views"] > 0: r = (stats["likes"] + 10) / (stats["views"] + 1000); got["likes"] = 100 * max(0.0, min(1.0, math.log(r / .0005) / math.log(40)))
+    if stats.get("live"): got["live"] = log(stats["live"], 2e4)
     total = sum(cfg.get(k, 0) for k in got)
     return round(sum(x * cfg.get(k, 0) for k, x in got.items()) / total, 1) if total else None
 

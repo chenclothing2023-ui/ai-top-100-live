@@ -84,13 +84,27 @@ Trang web và app hiện số token hôm nay đã dùng; mục `token` trong `ba
 
 ### Điểm
 
-    Q = 0,25A + 0,20K + 0,15I + 0,10N + 0,10U + 0,10E + 0,05T + 0,05O
-    R = MAX(0, MIN(100, 0,7Q + 0,1F + 0,1M + 0,1H − P))
+    Q = 0,10A + 0,20K + 0,10I + 0,10N + 0,25U + 0,10E + 0,05T + 0,10O, rồi đổi sang thang so sánh
+    R = MAX(0, MIN(100, 0,6Q + 0,1F + 0,1M + 0,2H − P))
 
 - **Q** chất lượng nội dung: đúng và có bằng chứng (A), chiều sâu (K), tầm quan trọng (I), điểm mới (N), dùng được vào việc (U, xét cho đúng người xem ghi ở `viewer`), giải thích cặn kẽ (E), không lan man (T), khách quan (O).
-- **F** độ mới. **M** độ nổi bật của khách: người trong `stars` 100, người khác trong `people` 75, người khác của bốn công ty 50. **H** sức hút: lượt xem, bình luận, người xem trực tiếp. **P** điểm phạt khi ít nhất hai lượt cùng nêu lỗi.
-- **Độ tin cậy** là xác suất điểm hiện ra cách ý chung của các giám khảo AI không quá 5 điểm; từ 70 % mới vào bảng; buổi chưa ai xem thường khoảng 79 %, xem một lượt rồi khoảng 84 %. Nó cho biết các mô hình AI (cùng một hãng) có thống nhất với nhau không, **không** chứng minh người trong video nói đúng, và chưa được so với điểm của người thật.
-- **Rủi ro cần biết:** quy định dành cho nhà phát triển của YouTube không cho dùng số liệu API như lượt xem để tạo ra điểm số mới, trừ khi được duyệt riêng. Chủ kho đã biết và chọn dùng, ở mức 10 %. Nếu YouTube nhắc nhở thì đặt `popularity.weight` về 0.
+- **Thang so sánh** (`scale`): AI vẫn chấm gắt như cũ để phân biệt được hay dở, rồi điểm Q được đổi theo một đường thẳng: buổi phỏng vấn trung bình là 78, nhóm hay nhất (khoảng 1 %) là 99. Thứ tự theo Q không đổi. Hai mốc ghi cố định trong cấu hình, không tính lại mỗi giờ, để điểm không tự nhúc nhích. Muốn chấm thoáng hay gắt hơn thì sửa `shown_average`, `shown_best`.
+- **F** độ mới. **M** độ nổi bật của khách: người trong `stars` 100, người khác trong `people` 85, người khác của bốn công ty 70. **H** sức hút: tỷ lệ lượt thích trên lượt xem 35 %, lượt xem 40 %, bình luận 15 %, người xem trực tiếp 10 %; số nào YouTube không cho biết thì chia lại cho các số còn lại. **P** điểm phạt khi ít nhất hai lượt cùng nêu lỗi.
+- **Độ tin cậy** là xác suất điểm hiện ra cách ý chung của các giám khảo AI không quá 5 điểm trên thang chấm gốc (khoảng 12 điểm trên thang so sánh); từ 70 % mới vào bảng; buổi chưa ai xem thường khoảng 79 %, xem một lượt rồi khoảng 84 %. Nó cho biết các mô hình AI (cùng một hãng) có thống nhất với nhau không, **không** chứng minh người trong video nói đúng, và chưa được so với điểm của người thật.
+- **Rủi ro cần biết:** quy định dành cho nhà phát triển của YouTube không cho dùng số liệu API như lượt xem để tạo ra điểm số mới, trừ khi được duyệt riêng. Chủ kho đã biết và chọn dùng, ở mức 20 %. Nếu YouTube nhắc nhở thì đặt `popularity.weight` về 0.
+
+### Vì sao đổi cách chấm ngày 01/01/2027
+
+Đo trên 386 buổi phỏng vấn đang có và 108 lượt xem của 49 buổi:
+
+| Điều tìm thấy | Cách sửa |
+|---|---|
+| Điểm chất lượng của mọi buổi chen nhau trong khoảng ±4 quanh 59, nên trên giấy nặng 70 % mà chỉ quyết định 28 % thứ hạng, còn ngày đăng quyết định 52 % | Thang so sánh; kiến thức "nhanh cũ" còn một nửa giá trị sau 180 ngày thay vì 120 |
+| "Đúng và có bằng chứng" nặng nhất (25 %) nhưng xem vài chục giây thì mỗi lượt chấm một kiểu; "dùng được vào việc" là điều các lượt đồng ý với nhau nhất | 25 % xuống 10 %, 10 % lên 25 % |
+| Cao nhất từng có là 72 điểm, không buổi nào tới 90 | Như trên, và các mốc đủ điểm của sức hút hạ xuống mức một buổi phỏng vấn tốt đạt được |
+| Kênh lạ vài trăm lượt xem chép lại buổi cũ của người khác được đoán điểm rất cao | `quiet_views` |
+
+Điều chưa chắc: điểm vẫn là ý của AI sau khi xem vài đoạn ngắn hoặc chỉ đọc mô tả, sai số ±8 tới ±12 trên thang mới. Hai buổi cách nhau vài điểm thì coi như ngang nhau.
 
 ## Chỉnh `cau_hinh.json`
 
@@ -98,7 +112,8 @@ Trang web và app hiện số token hôm nay đã dùng; mục `token` trong `ba
 |---|---|
 | `token` | Chia token, xem ở trên |
 | `viewer` | Người xem là ai, để AI viết lời nhận xét và mục "Bạn dùng được gì" cho hợp |
-| `board` | `size` số video, `same_person` tối đa mấy video một người, `each_company` mỗi công ty giữ mấy chỗ, `least` điểm tối thiểu để được giữ chỗ |
+| `board` | `size` số video, `same_person` tối đa mấy video một người, `each_company` mỗi công ty giữ mấy chỗ, `least` điểm tối thiểu để được giữ chỗ, `quiet_views` kênh không có trong `channels` mà video ít lượt xem hơn số này thì chưa được xếp hạng bằng điểm đoán |
+| `popularity`, `scale` | Sức hút và thang so sánh, xem mục Điểm |
 | `companies`, `people`, `stars` | Công ty, người theo công ty, và nhóm nổi bật nhất (phải có tên trong `people`). Đổi danh sách thì bảng đổi ở lượt sau mà không hỏi lại AI về video đã biết |
 | `channels`, `queries`, `searches_per_run`, `searches_when_short` | Nơi tìm và số câu tìm mỗi giờ (bảng còn thiếu thì tìm nhiều hơn) |
 | `max_age_days`, `min_seconds`, `max_seconds`, `languages` | Giới hạn của một buổi phỏng vấn |

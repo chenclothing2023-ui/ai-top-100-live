@@ -24,9 +24,9 @@ YESNO = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required"
 
 
 class Formulas(unittest.TestCase):
-    def test_weights(self): self.assertAlmostEqual(sum(S.WEIGHTS.values()), 1); self.assertEqual(S.WEIGHTS, {"A": .25, "K": .2, "I": .15, "N": .1, "U": .1, "E": .1, "T": .05, "O": .05})
+    def test_weights(self): self.assertAlmostEqual(sum(S.WEIGHTS.values()), 1); self.assertEqual(S.WEIGHTS, {"A": .1, "K": .2, "I": .1, "N": .1, "U": .25, "E": .1, "T": .05, "O": .1})
     def test_quality(self):
-        self.assertAlmostEqual(S.quality(dict(A=90, K=80, I=70, N=60, U=50, E=40, T=30, O=20)), 22.5 + 16 + 10.5 + 6 + 5 + 4 + 1.5 + 1); self.assertEqual(S.quality(flat(100)), 100); self.assertEqual(S.quality(flat(-5)), 0); self.assertAlmostEqual(S.quality(flat(150)), 100)
+        self.assertAlmostEqual(S.quality(dict(A=90, K=80, I=70, N=60, U=50, E=40, T=30, O=20)), 9 + 16 + 7 + 6 + 12.5 + 4 + 1.5 + 2); self.assertEqual(S.quality(flat(100)), 100); self.assertEqual(S.quality(flat(-5)), 0); self.assertAlmostEqual(S.quality(flat(150)), 100)
         with self.assertRaises(ValueError): S.quality(flat(float("nan")))
     def test_rank_score(self): self.assertAlmostEqual(S.rank_score(80, 50, 60, 5), 64 + 5 + 6 - 5); self.assertEqual(S.rank_score(5, 0, 0, 20), 0); self.assertEqual(S.rank_score(100, 100, 100, 0), 100); self.assertEqual(S.rank_score(100, 100, 100, -9), 100)
     def test_tiers(self):
@@ -102,7 +102,7 @@ class Who(unittest.TestCase):
         self.assertGreater(self.near("Interview with Demis Hassabis"), self.near("OpenAI podcast: how we build"))
     def test_refuse_and_company(self):
         t = lambda guest, org="", kind="full": {"kind": kind, "guest": guest, "org": org}; g = self.g; self.assertIsNone(g.refuse(t("Sam Altman"))); self.assertIsNone(g.refuse(t("Jane Doe", "Anthropic")), "người của bốn công ty thì được"); self.assertTrue(g.refuse(t("Jane Doe"))); self.assertTrue(g.refuse(t("Sam Altman", kind="part"))); self.assertTrue(g.refuse(t("", "OpenAI"))); self.assertTrue(g.refuse({}))
-        self.assertEqual(g.company(t("Dario Amodei", "OpenAI")), "Anthropic", "danh sách của mình đúng hơn lời AI"); self.assertEqual(g.company(t("Jensen Huang", "Google")), "", "người trong danh sách mà không thuộc công ty nào thì không nghe lời AI"); self.assertEqual(g.company(t("Jane Doe", "xAI")), "xAI"); self.assertEqual(g.company(t("Jensen Huang")), ""); self.assertEqual(g.company(t("Jane Doe", "Acme")), ""); self.assertEqual([g.fame(t(x, "OpenAI")) for x in ("Sam Altman", "Mark Chen", "Jane Doe")], [100, 75, 50]); self.assertEqual(g.key(t("Jane Doe, Sam Altman")), "Sam Altman"); self.assertEqual(g.key(t("Jane  Doe")), "jane doe")
+        self.assertEqual(g.company(t("Dario Amodei", "OpenAI")), "Anthropic", "danh sách của mình đúng hơn lời AI"); self.assertEqual(g.company(t("Jensen Huang", "Google")), "", "người trong danh sách mà không thuộc công ty nào thì không nghe lời AI"); self.assertEqual(g.company(t("Jane Doe", "xAI")), "xAI"); self.assertEqual(g.company(t("Jensen Huang")), ""); self.assertEqual(g.company(t("Jane Doe", "Acme")), ""); self.assertEqual([g.fame(t(x, "OpenAI")) for x in ("Sam Altman", "Mark Chen", "Jane Doe")], [100, 85, 70]); self.assertEqual(g.key(t("Jane Doe, Sam Altman")), "Sam Altman"); self.assertEqual(g.key(t("Jane  Doe")), "jane doe")
     def test_real_settings(self):
         people = [n for l in REAL["people"].values() for n in l]; self.assertEqual(len(people), len(set(people))); self.assertFalse(set(REAL["stars"]) - set(people)); self.assertEqual(list(REAL["companies"]), ["OpenAI", "Anthropic", "xAI", "Google"]); self.assertFalse(set(REAL["companies"]) - set(REAL["people"])); self.assertEqual(REAL["board"]["size"], 10); self.assertEqual(REAL["token"]["top10_share"], .2); self.assertEqual(len(set(REAL["channels"].values())), len(REAL["channels"])); lim = REAL["limits"]
         self.assertLess(24 * (len(REAL["channels"]) + 10) + 100 * lim["youtube_searches_per_day"], lim["youtube_units_per_day"], "một ngày không được vượt hạn mức YouTube"); self.assertLessEqual(24 * REAL["searches_per_run"], lim["youtube_searches_per_day"])
@@ -132,6 +132,24 @@ class Tokens(unittest.TestCase):
 POP = {"weight": .1, "views": .5, "comments": .25, "live": .25}
 
 
+class Scales(unittest.TestCase):
+    """Thang so sánh: chấm thoáng hơn và tách các buổi ra xa nhau, mà không đổi buổi nào hơn buổi nào."""
+    s = S.Scale(REAL["scale"])
+    def test_real_marks(self):
+        c = REAL["scale"]; self.assertAlmostEqual(self.s(c["average"]), c["shown_average"]); self.assertAlmostEqual(self.s(c["best"]), c["shown_best"]); self.assertGreater(c["shown_average"], c["average"], "thoáng hơn thang gốc"); self.assertGreater(self.s.gain, 2); self.assertEqual(set(c["usual"]), set(S.WEIGHTS)); self.assertEqual((self.s(0), self.s(100)), (0, 100))
+        self.assertGreaterEqual(S.rank_score(self.s(c["best"]), 90, 100, 0, 80, .2), 90, "buổi hay nhất phải với tới được 90")
+        self.assertLess(S.rank_score(self.s(c["average"]), 60, 100, 0, 70, .2), 80, "buổi trung bình thì không được cao")
+    def test_order_is_kept(self): l = [self.s(x / 4) for x in range(150, 272)]; self.assertEqual(l, sorted(l)); self.assertGreater(len(set(l)), 100)
+    def test_criteria_match_the_score(self):
+        r = random.Random(5)
+        for _ in range(300):
+            c = {k: r.uniform(0, 100) for k in S.WEIGHTS}; q = r.uniform(3, 99.5); n = self.s.criteria(c, q); self.assertAlmostEqual(S.quality(n), q, delta=.06); self.assertTrue(all(0 <= x <= 100 for x in n.values()))
+        u = REAL["scale"]["usual"]; n = self.s.criteria(u, 80); self.assertTrue(all(abs(x - 80) < .1 for x in n.values()), "mức thường gặp của tiêu chí nào cũng thành điểm chung, không tiêu chí nào thấp sẵn"); n = self.s.criteria({**u, "U": u["U"] + 15}, 80); self.assertGreater(n["U"], n["A"] + 14, "chỗ mạnh vẫn thấy được")
+    def test_off_by_default_and_bad_marks(self):
+        s = S.Scale(); self.assertEqual([s(x) for x in (0, 37.5, 100)], [0, 37.5, 100])
+        for bad in ({"shown_best": 40}, {"best": 20}): self.assertRaises(ValueError, S.Scale, bad)
+
+
 class Popularity(unittest.TestCase):
     """Lượt xem, lượt xem trực tiếp, bình luận trong công thức điểm."""
     def h(self, days=10, **k): return S.popularity(k, NOW - timedelta(days=days), NOW, POP)
@@ -139,6 +157,9 @@ class Popularity(unittest.TestCase):
         self.assertIsNone(S.popularity(None, NOW, NOW, POP)); self.assertIsNone(self.h(views=None, comments=5)); self.assertEqual(self.h(views=0, comments=0), 0); self.assertEqual(self.h(views=10 ** 8, comments=10 ** 6, live=10 ** 7), 100)
         a = self.h(views=10_000, comments=100); self.assertGreater(self.h(views=100_000, comments=100), a); self.assertGreater(self.h(views=10_000, comments=1000), a); self.assertGreater(self.h(days=1, views=10_000, comments=100), a, "cùng lượt xem mà mới đăng thì đang hút hơn")
         self.assertAlmostEqual(self.h(views=50_000), self.h(views=50_000, live=0), msg="không phát trực tiếp thì không bị trừ"); self.assertGreater(self.h(views=1000, live=50_000), self.h(views=1000)); self.assertEqual(S.popularity({"views": 5}, NOW, NOW, {}), None)
+    def test_like_ratio(self):
+        cfg = REAL["popularity"]; self.assertAlmostEqual(sum(v for k, v in cfg.items() if k != "weight"), 1); h = lambda **k: S.popularity({"comments": 300, **k}, NOW - timedelta(days=10), NOW, cfg); l = [h(views=100_000, likes=n) for n in (0, 100, 500, 1000, 2000, 9000)]; self.assertEqual(l, sorted(l)); self.assertGreater(l[3] - l[1], 15, "cùng lượt xem, tỷ lệ thích 1 % phải hơn hẳn 0,1 %"); self.assertEqual(l[4], l[5], "từ 2 % là đủ điểm")
+        self.assertEqual(h(views=100_000, likes=None), h(views=100_000), "kênh ẩn lượt thích thì không bị trừ"); self.assertGreater(h(views=100_000, likes=None), l[0]); self.assertLess(h(views=20, likes=20), h(views=100_000, likes=2000), "vài chục lượt xem thì tỷ lệ chưa nói lên gì"); self.assertGreater(h(views=20_000, likes=500), h(views=60_000, likes=60), "nhiều lượt xem mà ít ai thích thì thua"); self.assertIsNotNone(h(views=0, likes=0))
     def test_formula(self):
         self.assertAlmostEqual(S.rank_score(80, 50, 60, 5, 40, .1), 56 + 5 + 6 + 4 - 5); self.assertAlmostEqual(S.rank_score(80, 50, 60, 5, None, .1), S.rank_score(80, 50, 60, 5), msg="không có số liệu thì không lợi không thiệt")
         self.assertLessEqual(S.rank_score(60, 50, 50, 0, 100, .1) - S.rank_score(60, 50, 50, 0, 0, .1), 10.0001, "độ nổi tiếng không bao giờ kéo điểm quá 10")
