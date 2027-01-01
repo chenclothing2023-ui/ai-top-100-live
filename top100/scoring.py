@@ -7,7 +7,7 @@ NAMES = {
     "A": "Độ chính xác và bằng chứng", "K": "Giá trị kiến thức chuyên sâu", "I": "Tầm quan trọng với ngành AI", "N": "Tính mới của kiến thức",
     "U": "Khả năng ứng dụng thực tế", "E": "Chiều sâu chuyên môn", "T": "Hiệu quả thời gian xem", "O": "Tính độc lập và khách quan",
 }
-GAP = 10            # hai lượt chấm lệch quá mức này thì phải chấm lượt ba
+GAP = 10            # các lượt chấm lệch quá mức này thì bỏ lượt cao nhất và thấp nhất khi gộp tám tiêu chí
 MIN_CONFIDENCE = 70 # độ tin cậy thấp hơn thì chưa vào bảng, phải chấm thêm
 # Lỗi được phép trừ thẳng vào điểm xếp hạng, kèm mức trừ tối đa. Lỗi khác phải nằm trong điểm của tám tiêu chí.
 PENALTIES = {"title_mismatch": 10, "reused": 10, "ads": 6, "hidden_ai": 6, "no_risk_note": 5}
@@ -82,9 +82,9 @@ def freshness(kind, published, now, superseded=False):
     return f * (.5 if superseded else 1)
 
 
-def status(conf, n, spread, watched, doubt=False):
-    """main: vào bảng; wait: cần chấm thêm. Phải được xem thật ít nhất một đoạn, đủ tin cậy, hai lượt lệch quá 10 điểm thì phải có lượt ba, và lỗi mới một lượt nêu (doubt) thì phải có lượt hai xác nhận hay bác bỏ."""
-    return "main" if watched and conf >= MIN_CONFIDENCE and not (n == 2 and spread > GAP) and not (n == 1 and doubt) else "wait"
+def status(conf, doubt=False):
+    """main: được vào bảng; wait: cần chấm thêm. Phải đủ tin cậy; còn ngờ (doubt: lỗi mới một lượt nêu, hay các lượt cãi nhau có phải người thật không) thì phải có thêm một lượt phân xử. Chưa ai xem vẫn được xếp hạng nếu học trò đoán đủ chắc."""
+    return "main" if conf >= MIN_CONFIDENCE and not doubt else "wait"
 
 
 def when(s): return datetime.fromisoformat(s.replace("Z", "+00:00"))

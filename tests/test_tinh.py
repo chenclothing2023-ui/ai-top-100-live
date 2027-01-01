@@ -37,7 +37,7 @@ class Formulas(unittest.TestCase):
     def test_flaws_need_most_judges(self):
         self.assertEqual(S.flaws([["ads"]]), (0, []), "một lượt nêu thì chưa trừ"); self.assertEqual(S.flaws([["ads"], []])[0], 0); p, i = S.flaws([["ads", "reused"], ["reused"], ["reused"]]); self.assertEqual((p, [x["code"] for x in i]), (5, ["reused"])); self.assertEqual(S.flaws([list(S.PENALTIES)] * 2)[0], 18.5)
     def test_status(self):
-        self.assertEqual(S.status(80, 2, 3, 90), "main"); self.assertEqual(S.status(69.9, 2, 3, 90), "wait"); self.assertEqual(S.status(95, 2, 10.1, 90), "wait", "lệch quá 10 thì phải có lượt ba"); self.assertEqual(S.status(80, 3, 14, 90), "main"); self.assertEqual(S.status(99, 3, 1, 0), "wait", "chưa xem đoạn nào thì chưa vào bảng")
+        self.assertEqual(S.status(80), "main"); self.assertEqual(S.status(69.9), "wait"); self.assertEqual(S.status(95, True), "wait", "còn ngờ thì phải có lượt phân xử")
     def test_freshness(self): self.assertEqual(S.freshness("news", NOW, NOW), 100); self.assertAlmostEqual(S.freshness("news", NOW - timedelta(days=21), NOW), 50); self.assertGreater(S.freshness("timeless", NOW - timedelta(days=300), NOW), 85); self.assertAlmostEqual(S.freshness("news", NOW, NOW, True), 50); self.assertEqual(S.freshness("news", NOW + timedelta(days=1), NOW), 100)
 
 
@@ -101,7 +101,7 @@ class Who(unittest.TestCase):
         self.assertGreater(self.near("Interview with Demis Hassabis"), self.near("OpenAI podcast: how we build"))
     def test_refuse_and_company(self):
         t = lambda guest, org="", kind="full": {"kind": kind, "guest": guest, "org": org}; g = self.g; self.assertIsNone(g.refuse(t("Sam Altman"))); self.assertIsNone(g.refuse(t("Jane Doe", "Anthropic")), "người của bốn công ty thì được"); self.assertTrue(g.refuse(t("Jane Doe"))); self.assertTrue(g.refuse(t("Sam Altman", kind="part"))); self.assertTrue(g.refuse(t("", "OpenAI"))); self.assertTrue(g.refuse({}))
-        self.assertEqual(g.company(t("Dario Amodei", "OpenAI")), "Anthropic", "danh sách của mình đúng hơn lời AI"); self.assertEqual(g.company(t("Jane Doe", "xAI")), "xAI"); self.assertEqual(g.company(t("Jensen Huang")), ""); self.assertEqual(g.company(t("Jane Doe", "Acme")), ""); self.assertEqual([g.fame(t(x, "OpenAI")) for x in ("Sam Altman", "Mark Chen", "Jane Doe")], [100, 75, 50]); self.assertEqual(g.key(t("Jane Doe, Sam Altman")), "Sam Altman"); self.assertEqual(g.key(t("Jane  Doe")), "jane doe")
+        self.assertEqual(g.company(t("Dario Amodei", "OpenAI")), "Anthropic", "danh sách của mình đúng hơn lời AI"); self.assertEqual(g.company(t("Jensen Huang", "Google")), "", "người trong danh sách mà không thuộc công ty nào thì không nghe lời AI"); self.assertEqual(g.company(t("Jane Doe", "xAI")), "xAI"); self.assertEqual(g.company(t("Jensen Huang")), ""); self.assertEqual(g.company(t("Jane Doe", "Acme")), ""); self.assertEqual([g.fame(t(x, "OpenAI")) for x in ("Sam Altman", "Mark Chen", "Jane Doe")], [100, 75, 50]); self.assertEqual(g.key(t("Jane Doe, Sam Altman")), "Sam Altman"); self.assertEqual(g.key(t("Jane  Doe")), "jane doe")
     def test_real_settings(self):
         people = [n for l in REAL["people"].values() for n in l]; self.assertEqual(len(people), len(set(people))); self.assertFalse(set(REAL["stars"]) - set(people)); self.assertEqual(list(REAL["companies"]), ["OpenAI", "Anthropic", "xAI", "Google"]); self.assertFalse(set(REAL["companies"]) - set(REAL["people"])); self.assertEqual(REAL["board"]["size"], 10); self.assertEqual(REAL["token"]["top10_share"], .2); self.assertEqual(len(set(REAL["channels"].values())), len(REAL["channels"])); lim = REAL["limits"]
         self.assertLess(24 * (len(REAL["channels"]) + 10) + 100 * lim["youtube_searches_per_day"], lim["youtube_units_per_day"], "một ngày không được vượt hạn mức YouTube"); self.assertLessEqual(24 * REAL["searches_per_run"], lim["youtube_searches_per_day"])
@@ -196,14 +196,23 @@ class Learning(unittest.TestCase):
         h = L.habits(rounds); self.assertAlmostEqual(h["dễ"] - h["khó"], 12, delta=1.6); self.assertEqual(L.habits({1: [("a", 70)]}), {}); few = L.habits({1: [("a", 80), ("b", 60)]}); self.assertLess(few["a"], 3, "ít mẫu thì chỉ chỉnh một phần")
     def test_scatter(self):
         r = random.Random(6); v, n = L.scatter({i: [r.gauss(60, 5) for _ in range(3)] for i in range(300)}); self.assertEqual(n, 600); self.assertAlmostEqual(v, 25, delta=3); self.assertEqual(L.scatter({1: [50]}), (25.0, 0))
-    def test_trust_means_what_it_says(self):
-        """Mô phỏng: trong các video ghi tin cậy khoảng p %, đúng khoảng p % có điểm cách điểm thật không quá năm, và khoảng ± chứa điểm thật khoảng 80 %."""
-        r = random.Random(8); hit = tot = said = inside = 0
+    def test_blend_means_what_it_says(self):
+        """Mô phỏng: trong các video ghi tin cậy khoảng p %, đúng khoảng p % có điểm cách điểm thật không quá năm; khoảng ± chứa điểm thật khoảng 80 %; và điểm ghép sát hơn điểm của riêng các lượt xem."""
+        r = random.Random(8); hit = tot = said = inside = raw = mix = 0
         for _ in range(6000):
-            t = r.gauss(65, 5); g = 65.0; q = [t + r.gauss(0, 5) for _ in range(r.choice([1, 2, 3]))]; p, m = L.trust(q, g, 5.0, 25.0); mean = sum(q) / len(q); tot += 1; hit += abs(mean - t) <= 5; said += p; inside += abs(mean - t) <= m
-        self.assertAlmostEqual(100 * hit / tot, said / tot, delta=2.5); self.assertAlmostEqual(inside / tot, .8, delta=.04)
-    def test_trust_order(self):
-        one = L.trust([70], 70, 6, 25)[0]; self.assertGreater(L.trust([70, 70], 70, 6, 25)[0], one); self.assertGreater(L.trust([70], 70, 3, 25)[0], one, "học trò giỏi hơn thì một lượt đã đủ tin"); self.assertLess(L.trust([80], 62, 4, 25)[0], one, "AI và học trò nói ngược nhau thì phải chấm thêm"); self.assertLess(L.trust([60, 80], 70, 6, 25)[0], L.trust([70, 70], 70, 6, 25)[0]); self.assertEqual(L.trust([], 70, 6, 25), (0.0, None))
+            g = r.gauss(65, 4); t = r.gauss(g, 4); q = [r.gauss(t, 8) for _ in range(r.choice([0, 1, 1, 2, 3]))]; mid, p, m, _ = L.blend(q, g, 4.0, 64.0); tot += 1; hit += abs(mid - t) <= 5; said += p; inside += abs(mid - t) <= m
+            if q: raw += abs(sum(q) / len(q) - t); mix += abs(mid - t)
+        self.assertAlmostEqual(100 * hit / tot, said / tot, delta=2.5); self.assertAlmostEqual(inside / tot, .8, delta=.03); self.assertLess(mix, .65 * raw)
+    def test_blend_order(self):
+        mid, p, m, w = L.blend([80], 60, 4, 64); self.assertAlmostEqual(mid, 64); self.assertAlmostEqual(w, .8); self.assertEqual(L.blend([], 60, 4, 64)[0], 60); self.assertEqual(L.blend([], 60, 4, 64)[3], 1)
+        self.assertGreater(p, L.blend([], 60, 4, 64)[1]); self.assertGreater(L.blend([80, 80], 60, 4, 64)[1], p); self.assertGreater(L.blend([60, 100], 60, 4, 64)[3], L.blend([80, 80], 60, 4, 64)[3], "hai lượt cãi nhau thì nghe học trò nhiều hơn"); self.assertLess(L.blend([80], 60, 9, 64)[1], S.MIN_CONFIDENCE, "học trò còn kém thì một lượt chưa đủ")
+    def test_level(self):
+        """AI chấm từ chữ rộng hay chặt tay không quan trọng, chỉ tính lệch so với mức quen của chính nó."""
+        t = {f"a{n}": ("rộng", 80 + n % 5) for n in range(200)} | {f"b{n}": ("chặt", 40 + n % 5) for n in range(200)}; x = L.level(t); self.assertAlmostEqual(x["a3"], x["b3"], delta=4); self.assertGreater(x["a4"], x["a0"]); self.assertEqual(L.level({}), {})
+    def test_text_score_helps_only_when_it_tells_something(self):
+        r = random.Random(12); v = lambda n: {"title": f"Talk {n}", "channel": "K", "seconds": 1800, "descr": "", "published": "2026-12-01T00:00:00Z"}
+        def err(tied): rows = [(lambda t: (L.features(v(n), {}, None, (t - 65 if tied else 0) + r.gauss(0, 5)), t + r.gauss(0, 4), 1))(r.gauss(65, 8)) for n in range(150)]; return L.Student(rows, 16)
+        good, bad = err(True), err(False); self.assertGreater(good.corr, .7); self.assertGreater(good.w["chữ"], 2); self.assertLess(abs(bad.w.get("chữ", 0)), 2); self.assertGreaterEqual(good.sd, L.SURE)
 
 
 class Overload(unittest.TestCase):

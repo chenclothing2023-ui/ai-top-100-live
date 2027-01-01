@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from datetime import timedelta
 
-from tests.fake import CFG, NOW, World, vid
+from tests.fake import CFG, NOW, OTHER, World, vid
 from top100 import scoring as S
 from top100.net import Lost, Refused
 from top100.run import sane, update
@@ -35,7 +35,7 @@ class Board(Base):
         w = World([vid(1, guest="Sam Altman", score=90), vid(2, guest="Jane Doe", title="Jane Doe of Anthropic: podcast", org="Anthropic", score=80), vid(3, guest="Jane Roe", title="Jane Roe podcast about OpenAI", score=95), vid(4, kind="part"), vid(5, kind="about"), vid(6, guest=""), vid(7, title="Person 7 interview about cooking"), vid(8, title="AI agents course", guest="Person 8"),
                    vid(9, seconds=300), vid(10, age=500), vid(11, lang="ja"), vid(12, title="Person 12 interview 人工智能の未来について"), vid(13, embed=False), vid(14, channel="Kênh lạ", score=70)]); self.assertEqual(self.go(w), "ok"); b = self.read(); self.assertEqual(self.ids(), [1, 2, 14])
         self.assertEqual([(v["company"], v["tags"]["guests"]) for v in b["videos"]], [("OpenAI", ["Sam Altman"]), ("Anthropic", ["Jane Doe"]), ("", ["Person 14"])]); self.assertEqual((b["size"], b["counts"]["main"], b["counts"]["fit"]), (10, 3, 3)); self.assertEqual(sorted(w.seen), [no(1), no(2), no(14)], "video không hợp thì không tốn lượt xem nào"); self.assertNotIn(no(8), w.sifted, "nhìn tiêu đề đã biết không phải thì không hỏi AI")
-        v = b["videos"][0]; self.assertTrue(v["use"] and v["headline"]); self.assertEqual(v["format"], "interview"); self.assertEqual(v["m"], 100); self.assertAlmostEqual(v["score"], .8 * 90 + .1 * v["f"] + 10, 1); self.assertEqual(v["tier"], S.tier(v["score"]))
+        v = b["videos"][0]; self.assertTrue(v["use"] and v["headline"]); self.assertEqual(v["format"], "interview"); self.assertEqual(v["m"], 100); self.assertAlmostEqual(v["score"], .8 * v["q"] + .1 * v["f"] + 10, 1); self.assertTrue(80 < v["q"] <= 90); self.assertEqual(v["tier"], S.tier(v["score"]))
     def test_ten_best(self):
         r = random.Random(2); l = []
         for n in range(1, 61): t = r.gauss(66, 8); l.append(vid(n, score=[round(t + r.gauss(0, 4)) for _ in range(6)], true=t, k=round(min(95, max(20, t + r.gauss(0, 6)))), views=9000))
@@ -66,7 +66,7 @@ class Saving(Base):
     def test_no_repeat_work(self):
         w = World([vid(n) for n in range(1, 5)]); self.go(w); n = self.asked(w); self.go(w, 1); self.assertEqual(self.asked(w), n, "không có gì mới thì không gọi AI"); b = self.read(); self.assertIsNone(b["rest"]); self.assertEqual([v["moves"]["1h"]["state"] for v in b["videos"]], ["same"] * 4); self.assertEqual(b["videos"][0]["hours"], 1.0)
     def test_ceiling_holds_all_day(self):
-        cfg = {**CFG, "token": {"all_per_day": 100_000, "top10_share": .2}}; w = World([vid(n) for n in range(1, 61)]); start = 20 # giờ này là 0 giờ của ngày mới bên Google
+        cfg = {**CFG, "token": {"all_per_day": 100_000, "top10_share": .2}, "board": {**CFG["board"], "size": 40}}; w = World([vid(n) for n in range(1, 61)]); start = 20 # giờ này là 0 giờ của ngày mới bên Google
         for h in range(5): self.go(w, start + h, cfg); b = self.read(); self.assertLessEqual(b["token"]["used"], 20_000); self.assertEqual((b["token"]["cap"], b["token"]["share"]), (20_000, .2))
         self.assertGreater(b["token"]["used"], 10_000); self.assertTrue(any("hết phần token" in x for x in self.lines)); self.assertEqual(b["rest"], "2027-01-02T08:00:00+00:00", "nói rõ bao giờ làm tiếp"); n = b["counts"]["scored"]; self.go(w, start + 24, cfg); self.assertGreater(self.read()["counts"]["scored"], n, "sang ngày mới thì làm tiếp"); self.assertEqual(len(self.read()["token"]["days"]), 2)
     def test_titles_are_collected_first(self):
@@ -74,7 +74,7 @@ class Saving(Base):
     def test_hopeless_videos_cost_nothing(self):
         r = random.Random(4); ch = [f"Kênh tốt {n}" for n in range(3)]; w = World([vid(n, channel=ch[n % 3], score=[round(82 + r.gauss(0, 2)) for _ in range(5)], k=92) for n in range(1, 31)] + [vid(n, channel="Kênh dở", score=[round(40 + r.gauss(0, 2)) for _ in range(5)], k=8) for n in range(100, 112)])
         for h in range(4): self.go(w, h, {**CFG, "core": {"fresh": 24}})
-        w.seen.clear(); w.videos.update(vid(n, channel="Kênh dở", score=40, k=8) for n in range(200, 230)); self.go(w, 12); self.assertFalse([i for i in w.seen if int(i[3:]) >= 200], self.lines[-6:]); self.assertTrue(any("bỏ qua 3" in x or "bỏ qua 4" in x for x in self.lines[-6:]), self.lines[-6:])
+        w.seen.clear(); w.videos.update(vid(n, channel="Kênh dở", score=40, k=8) for n in range(200, 230)); self.go(w, 12); self.assertFalse([i for i in w.seen if int(i[3:]) >= 200], self.lines[-6:]); self.assertTrue(any("khỏi xem 3" in x or "khỏi xem 4" in x for x in self.lines[-6:]), self.lines[-6:])
     def test_minutes_a_day(self): w = World([vid(n) for n in range(1, 31)]); self.go(w, cfg={**CFG, "limits": {**CFG["limits"], "video_minutes_per_day": 9}}); s = self.store(); self.assertLessEqual(s.used("2026-12-31", "video"), 540); s.close()
 
 
@@ -91,8 +91,12 @@ class Judging(Base):
     def test_each_look_differs(self):
         r = random.Random(3); w = World([vid(n, score=[r.randint(60, 84) for _ in range(5)]) for n in range(1, 11)]); self.go(w); two = [x for x in w.seen.values() if len(x) > 1]; self.assertTrue(two); self.assertTrue(all(len({a for _, a in x}) == len(x) for x in two), "mỗi lượt xem một đoạn khác"); self.assertTrue(all(len(x) <= 3 for x in w.seen.values()))
         asks = [json.dumps(b["contents"], ensure_ascii=False) for _, _, b, _ in w.log if b and "You score interviews" in json.dumps(b)]; self.assertTrue(asks and all("Chỉ rõ cách làm" not in x for x in asks), "lượt sau không thấy kết quả lượt trước")
-    def test_disagreement_gets_a_third_and_better_judge(self):
-        w = World([vid(1, score=[90, 70, 74]), vid(2, score=[80, 72]), vid(3, score=70), vid(4, score=71)]); self.go(w, cfg=FAST); v = self.read("video/" + no(1) + ".json"); self.assertEqual(len(v["looks"]), 3); self.assertEqual(v["check"]["how"], "median"); self.assertEqual(w.seen[no(1)][2][0], "gemini-3.8-flash", "hai lượt nhẹ lệch nhau thì mời mô hình tốt hơn phân xử"); self.assertIn(1, self.ids())
+    def test_doubt_gets_a_third_and_better_judge(self):
+        w = World([vid(1, score=90, real=[True, False, True]), vid(2, score=80), vid(3, score=70), vid(4, score=71)]); self.go(w, cfg=FAST); v = self.read("video/" + no(1) + ".json"); self.assertEqual(len(v["check"]["rounds"]), 3); self.assertEqual(w.seen[no(1)][2][0], "gemini-3.8-flash", "hai lượt nhẹ cãi nhau thì mời mô hình tốt hơn phân xử"); self.assertIn(1, self.ids())
+    def test_where_the_score_comes_from(self):
+        """Điểm cuối ghép từ các lượt xem và điều máy đoán trước; trang chi tiết phải cho thấy cả hai."""
+        w = World([vid(1, score=90), vid(2, score=60), vid(3, score=75)]); self.go(w); v = self.read("video/" + no(1) + ".json"); *looks, guess = v["looks"]; self.assertTrue(all(x["b"] and x["q"] == 90 for x in looks)); self.assertIsNone(guess["b"]); self.assertIn("Máy đoán trước, nặng", guess["judge"]); k = v["check"]["guess"]
+        self.assertAlmostEqual(v["q"], (1 - k) * 90 + k * guess["q"], delta=.2); self.assertAlmostEqual(S.quality(v["criteria"]), v["q"], delta=.1)
     def test_refused_clip_only_hurts_its_own_video(self):
         w = World([vid(n, score=70) for n in range(1, 9)]); w.hook = lambda u, p, b, h: Refused(400, "cannot open video") if b and f"watch?v={no(3)}" in json.dumps(b) else None
         for h in range(3): self.assertEqual(self.go(w, h), "ok")
@@ -109,6 +113,70 @@ class Judging(Base):
     def test_live_is_measured_then_judged(self):
         w = World([vid(1, live="live", seconds=0, watching=4000, views=100), vid(2, live="live", seconds=0, watching=9, age=0)]); self.go(w); w.videos[no(1)]["watching"] = 7000; self.go(w, 1); w.videos[no(1)]["watching"] = 3000; self.go(w, 2); s = self.store(); self.assertEqual((s.video(no(1))["state"], s.stats()[no(1)]["live"]), ("live", 7000), "giữ mức cao nhất"); s.close()
         w.videos[no(1)].update(live="none", watching=None, seconds=1900, views=60_000); self.go(w, 3, FAST); self.assertEqual([(x["id"], x["stats"]["live"]) for x in self.read()["videos"]], [(no(1), 7000)]); self.go(w, 80); s = self.store(); self.assertEqual(s.video(no(2))["state"], "away", "phát liên tục nhiều ngày thì thôi"); s.close()
+
+
+class Others(Base):
+    """AI miễn phí không phải Gemini làm trước mọi việc chỉ cần đọc chữ; Gemini chỉ còn xem video."""
+    CFG = {**CFG, "free_ai": OTHER}
+    def titles(self, w): return sum("Wanted: real interviews" in json.dumps(b or {}) for u, _, b, _ in w.log if "generateContent" in u)
+    def test_gemini_only_watches(self):
+        l = [vid(n, score=90 - n) for n in range(1, 13)] + [vid(20, kind="part"), vid(21, kind="about"), vid(22, title="Person 22 interview about cooking")]; w = World(l); self.assertEqual(self.go(w, cfg=self.CFG), "ok"); self.assertEqual(self.titles(w), 0, "không hỏi Gemini về tiêu đề nào"); b = self.read(); self.assertEqual(len(b["videos"]), 10)
+        self.assertEqual({m for m, _ in w.others}, {"nhanh/free"}); self.assertEqual({k for _, k in w.others}, {"sàng", "chấm"}); self.assertEqual(b["token"]["other"], {"tokens": 3000 * len(w.others), "calls": len(w.others)})
+        alone = World(l); d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup); self.data = d.name; self.go(alone); self.assertEqual(self.titles(alone), 1); self.assertEqual({v["id"] for v in self.read()["videos"]}, {v["id"] for v in b["videos"]}, "bảng như nhau dù AI nào đọc tiêu đề"); self.assertLess(b["token"]["used"], self.read()["token"]["used"])
+    def test_gemini_steps_in(self):
+        for name, w in (("mất mạng", World([vid(1), vid(2)])), ("trả lời hỏng", World([vid(1), vid(2)])), ("hết miễn phí", World([vid(1), vid(2)]))):
+            with self.subTest(name), tempfile.TemporaryDirectory() as self.data:
+                if name == "mất mạng": w.down.add("kilo")
+                elif name == "trả lời hỏng": w.broken = ("nhanh/free", "du-phong/free")
+                else: w.prices = [("nhanh/free", "0.0000001", None), ("du-phong/free", "0", "0.01"), ("tra-tien/pro", "0.000001", None)]
+                self.assertEqual(self.go(w, cfg=self.CFG), "ok"); self.assertEqual(self.titles(w), 1); self.assertEqual(sorted(self.ids()), [1, 2])
+    def test_titles_wait_for_the_free_ai(self):
+        """AI khác hết lượt trong chốc lát thì tiêu đề chờ nó; nghỉ quá lâu mới nhờ Gemini. Báo hết lượt thì không hỏi dồn."""
+        w = World([vid(1), vid(2)]); self.go(w, cfg=self.CFG); w.videos.update([vid(3)]); n = []; w.hook = lambda u, p, b, h: (n.append(u), Refused(429, '{"error":{"code":"PROMOTION_MODEL_LIMIT_REACHED"}}'))[1] if "kilo" in u and b else None
+        self.go(w, 1, self.CFG); self.assertEqual(self.titles(w), 0); self.assertNotIn(3, self.ids()); self.assertLessEqual(len(n), 2, "mỗi mô hình chỉ hỏi một câu là biết hết lượt"); self.assertTrue(any("chờ giờ sau" in x for x in self.lines))
+        w.hook = None; self.go(w, 2, self.CFG); self.assertIn(3, self.ids()); self.assertEqual(self.titles(w), 0); w.down.add("kilo"); w.videos.update([vid(n) for n in range(20, 40)]); self.go(w, 5, self.CFG); self.assertEqual(self.titles(w), 0); self.go(w, 15, self.CFG); self.assertEqual(self.titles(w), 1)
+    def test_never_pays(self):
+        w = World([vid(1)]); w.broken = ("nhanh/free", "du-phong/free"); self.go(w, cfg=self.CFG); self.assertEqual({m for m, _ in w.others}, {"nhanh/free", "du-phong/free"}, "mô hình có giá thì không bao giờ được hỏi")
+        w = World([vid(1)]); w.cost = .002; self.store().do("delete from cache"); w.videos.update([vid(n) for n in range(5, 9)]); self.go(w, 2, self.CFG); self.assertLessEqual(len(w.others), 8); n = len(w.others); self.assertTrue(any("tính tiền" in s for s in self.lines)); self.assertEqual(self.titles(w), 1)
+        for u, _, b, h in w.log:
+            if "kilo" in u: self.assertNotIn("AIza", json.dumps([u, b, h])); self.assertNotIn("Authorization", h)
+    def test_second_model_helps(self):
+        w = World([vid(1), vid(2)]); w.broken = ("nhanh/free",); self.go(w, cfg=self.CFG); self.assertEqual(self.titles(w), 0); self.assertEqual(sorted(self.ids()), [1, 2]); self.assertIn("du-phong/free", {m for m, _ in w.others})
+    def test_one_wrong_reading_is_outvoted(self):
+        w = World([vid(1, score=90), vid(2, score=80), vid(3, score=70, kind="part"), vid(4, kind="about")]); w.misread = {no(1): ["part", "full", "full"], no(3): ["part", "full", "part"]}; self.go(w, cfg=self.CFG); self.assertEqual(self.ids(), [1, 2]); self.assertEqual((w.reads[no(1)], w.reads[no(2)], w.reads[no(3)], w.reads[no(4)]), (2, 1, 2, 0), "chỉ tiêu đề bị đọc khác ý mới phải đọc lần thứ ba; rõ ràng là người khác bàn tán thì một lần là đủ")
+    def test_ranked_without_waiting_for_gemini(self):
+        """Gemini hết lượt hay chưa kịp xem thì buổi mới vẫn vào bảng ngay, nói rõ là chưa xem; Gemini có lại thì xem đúng những buổi ấy."""
+        w = World([vid(n, score=66 + n % 5) for n in range(1, 7)]); self.go(w, cfg=self.CFG); w.down.add("gemini"); w.videos.update([vid(n, text=80) for n in (11, 12)] + [vid(13, kind="part")]); self.assertEqual(self.go(w, 1, self.CFG), "ok"); b = self.read(); self.assertEqual(sorted(self.ids()), [1, 2, 3, 4, 5, 6, 11, 12]); self.assertEqual(b["counts"]["scored"], 6)
+        for i in (11, 12):
+            v = self.read(f"video/{no(i)}.json"); self.assertEqual((v["watched"], v["criteria"], v["penalty"]), (0, {}, 0), "chưa xem thì không có điểm tám tiêu chí"); self.assertTrue(v["headline"].startswith("Chưa xem video, theo mô tả: Khách nói")); self.assertTrue(v["use"]); self.assertGreaterEqual(v["confidence"], 70); self.assertEqual(len(v["looks"]), 1); self.assertIn("nặng 100 %", v["looks"][0]["judge"])
+        w.down.clear(); w.seen.clear(); self.go(w, 2, self.CFG); self.assertEqual(set(w.seen), {no(11), no(12)}); v = self.read(f"video/{no(11)}.json"); self.assertEqual(v["watched"], 45); self.assertTrue(v["headline"].startswith("Chỉ rõ")); self.assertEqual(len(v["criteria"]), 8)
+    def test_talk_about_a_person_stays_out(self):
+        """Chưa ai xem thì AI khác phải xác nhận chính khách có mặt. Chương trình nói về người ấy thì loại hẳn, buổi kế tiếp thế chỗ."""
+        w = World([vid(n, score=66 + n % 5) for n in range(1, 7)]); self.go(w, cfg=self.CFG); w.down.add("gemini"); w.videos.update([vid(11, there=False, views=9_000_000), vid(12)]); self.go(w, 1, self.CFG); self.assertEqual(sorted(self.ids()), [1, 2, 3, 4, 5, 6, 12]); self.assertTrue(any("loại 1 buổi không thấy khách" in x for x in self.lines))
+        n = len(w.others); w.down.clear(); w.seen.clear(); self.go(w, 2, self.CFG); self.assertEqual(set(w.seen), {no(12)}, "không tốn token Gemini cho buổi đã loại"); self.assertEqual(len(w.others), n, "không hỏi lại điều đã biết")
+    def test_unconfirmed_talk_waits(self):
+        """AI khác hết lượt giữa chừng thì buổi chưa được xác nhận chưa vào bảng, và cũng không đem token Gemini ra thay."""
+        w = World([vid(n, score=66 + n % 5) for n in range(1, 7)]); self.go(w, cfg=self.CFG); w.videos.update([vid(11)]); w.seen.clear(); w.hook = lambda u, p, b, h: Refused(429, "LIMIT_REACHED") if "kilo" in u and b and "expected guest" in json.dumps(b) else None
+        self.assertEqual(self.go(w, 1, self.CFG), "ok"); self.assertNotIn(11, self.ids()); self.assertEqual(w.seen, {}); w.hook = None; self.go(w, 2, self.CFG); self.assertIn(11, self.ids())
+    def test_gemini_watches_only_what_is_on_the_board(self):
+        r = random.Random(9); w = World([vid(n, score=[round(66 + r.gauss(0, 3)) for _ in range(4)]) for n in range(1, 61)]); cfg = {**self.CFG, "free_ai": {**OTHER, "calls_per_run": 100}}
+        for h in range(5): self.go(w, h, cfg)
+        b = self.read(); self.assertEqual(len(b["videos"]), 10); self.assertTrue(all(v["watched"] for v in b["videos"])); self.assertEqual(b["counts"]["fit"], 60); self.assertLess(len(w.seen), 35, "phần lớn buổi ngoài bảng không tốn token Gemini nào"); n = self.asked(w); self.go(w, 6, cfg); self.assertEqual(self.asked(w), n)
+    def test_ranks_do_not_flicker(self):
+        """Học trò học thêm từ video khác thì điểm của buổi không có gì mới vẫn đứng yên, trừ khi nó đổi ý rõ rệt."""
+        r = random.Random(3); w = World([vid(n, score=round(70 + r.gauss(0, 4))) for n in range(1, 9)]); self.go(w, cfg=self.CFG); old = {v["id"]: (v["q"], v["n"]) for v in self.read()["videos"]}
+        for h in range(1, 4):
+            w.videos.update([vid(100 * h + n, score=round(66 + r.gauss(0, 4)), channel="Kênh B") for n in range(3)]); self.go(w, h, self.CFG); new = {v["id"]: (v["q"], v["n"]) for v in self.read()["videos"]}
+            for i in old.keys() & new.keys():
+                if old[i][1] == new[i][1] and old[i][0] != new[i][0]: self.assertGreater(abs(old[i][0] - new[i][0]), 1, "chỉ đổi khi đổi ý rõ rệt")
+            self.assertTrue(any(old[i] == new[i] for i in old.keys() & new.keys())); old = new
+    def test_text_score_is_asked_once(self):
+        w = World([vid(1, score=90, text=5), vid(2, score=60, text=99)]); self.go(w, cfg=self.CFG); self.assertEqual(self.ids(), [1, 2], "điều Gemini thấy khi xem mạnh hơn điểm đoán từ chữ"); n = len(w.others); self.go(w, 2, self.CFG); self.assertEqual(len(w.others), n, "mỗi video chỉ chấm thử một lần")
+    def test_caps(self):
+        cfg = {**CFG, "free_ai": {**OTHER, "calls_per_run": 10, "calls_per_day": 14}}; w = World([vid(n) for n in range(1, 100)]); self.go(w, cfg=cfg); self.assertLessEqual(len(w.others), 10); self.go(w, 1, cfg); self.assertLessEqual(len(w.others), 14)
+        with tempfile.TemporaryDirectory() as self.data: w = World([vid(n) for n in range(1, 100)]); w.hook = lambda u, p, b, h: (w._nap(200), None)[1] if "kilo" in u and b else None; self.go(w, cfg=self.CFG); self.assertLessEqual(len(w.others), 8, "AI trả lời quá chậm thì không giữ cả lượt chờ theo")
+    def test_changed_title_is_read_again(self):
+        w = World([vid(1)]); self.go(w, cfg=self.CFG); w.videos[no(1)].update(title="Person 1 interview, highlights", kind="part"); self.go(w, 2, self.CFG); self.assertEqual(self.ids(), []); self.assertEqual(self.store().texts(), {})
 
 
 class Hourly(Base):

@@ -15,7 +15,7 @@ def plain(s): return " ".join(re.findall(r"[a-z0-9]+", "".join(c for c in unicod
 
 class Guests:
     def __init__(self, cfg):
-        self.companies = list(cfg["companies"]); self.names, self.orgs = {}, {}
+        self.companies = list(cfg["companies"]); self.names, self.orgs, self.met = {}, {}, {}
         for org, l in cfg["people"].items():
             for n in l: self.names[plain(n)] = n; self.orgs[n] = org if org in self.companies else ""
         self.stars = set(cfg["stars"]); any_ = lambda l: re.compile(r"\b(" + "|".join(sorted(map(re.escape, l), key=len, reverse=True)) + r")\b")
@@ -36,11 +36,13 @@ class Guests:
 
     def who(self, guest):
         """Những người có trong danh sách được nêu tên là khách mời."""
-        p = plain(guest); return [n for k, n in self.names.items() if re.search(rf"\b{re.escape(k)}\b", p)]
+        if guest not in self.met: found = set(self.full.findall(plain(guest))); self.met[guest] = [n for k, n in self.names.items() if k in found] if found else []
+        return self.met[guest]
 
     def company(self, t):
         """Công ty của khách: theo danh sách nếu có tên, không thì theo lời AI đọc được trong tiêu đề và mô tả."""
-        return next((self.orgs[n] for n in self.who(t.get("guest", "")) if self.orgs[n]), t.get("org") if t.get("org") in self.companies else "")
+        l = self.who(t.get("guest", "")) # người đã có trong danh sách thì tin danh sách: AI có lúc ghi nhầm người của Microsoft thành người của Google
+        return next((self.orgs[n] for n in l if self.orgs[n]), "") if l else t.get("org") if t.get("org") in self.companies else ""
 
     def refuse(self, t):
         """Vì sao buổi này không thuộc bảng; None là thuộc."""

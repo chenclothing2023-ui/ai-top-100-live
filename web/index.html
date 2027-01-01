@@ -99,7 +99,7 @@ footer{color:var(--chu2);font-size:14px;margin-top:32px;max-width:80ch}
 <header><div><h1>AI TOP 10</h1><p id="gio">Đang tải bảng xếp hạng…</p></div><button class="nut chinh" id="lai">Cập nhật ngay</button></header>
 <div id="bao" role="status" hidden></div>
 <div id="than"><main id="ds"></main><aside id="ct" hidden aria-label="Chi tiết video"></aside></div>
-<footer><p>10 buổi phỏng vấn đáng xem nhất với những người nổi tiếng trong ngành AI và người của OpenAI, Anthropic, xAI (Grok), Google (Gemini). AI xem một tới ba đoạn ngắn của mỗi buổi rồi chấm điểm. Độ tin cậy cho biết các lượt chấm có giống ý nhau không, không bảo đảm người trong video nói đúng sự thật.</p><p id="cong-thuc"></p><p id="token"></p></footer>
+<footer><p>10 buổi phỏng vấn đáng xem nhất với những người nổi tiếng trong ngành AI và người của OpenAI, Anthropic, xAI (Grok), Google (Gemini). AI miễn phí đọc tiêu đề, mô tả và máy đoán điểm từ những video đã chấm để xếp hạng ngay; buổi nào lọt bảng thì Gemini xem thêm một đoạn ngắn để chỉnh điểm. Buổi chưa được xem có ghi rõ. Độ tin cậy cho biết các lượt chấm có giống ý nhau không, không bảo đảm người trong video nói đúng sự thật.</p><p id="cong-thuc"></p><p id="token"></p></footer>
 </div>
 <script>
 "use strict";
@@ -134,7 +134,7 @@ function the(v){
 const ct=()=>{const f=D.formula;return"Điểm = "+[["chất lượng nội dung",f.q],["độ mới",f.f],["độ nổi bật của khách mời",f.m],["sức hút",f.h]].filter(x=>x[1]).map(x=>so(x[1]*100,0)+" % "+x[0]).join(" + ")+" − điểm phạt."};
 function dauTrang(){
  $("cong-thuc").textContent=ct()+(D.formula.h?" Sức hút tính từ lượt xem, bình luận và số người xem trực tiếp. Các con số này lấy từ YouTube, còn điểm là của riêng AI TOP 10, không phải của YouTube.":"");
- const k=D.token;$("token").textContent=k?"Phần AI dành cho bảng này là "+Math.round(k.share*100)+" %, phần còn lại để dịch phim. Hôm nay bảng đã dùng "+so(k.used,0)+" trong "+so(k.cap,0)+" token.":"";
+ const k=D.token;$("token").textContent=k?"Phần Gemini dành cho bảng này là "+Math.round(k.share*100)+" %, phần còn lại để dịch phim. Hôm nay bảng đã dùng "+so(k.used,0)+" trong "+so(k.cap,0)+" token Gemini"+(k.other&&k.other.tokens?", và "+so(k.other.tokens,0)+" token của AI miễn phí khác (không tính vào phần này).":"."):"";
  const n=Date.now(),cu=(n-new Date(D.updated))/3600e3;
  $("gio").textContent="Cập nhật "+luc(D.updated)+" giờ Việt Nam, lần tới "+(new Date(D.next)>n?"khoảng "+gio(D.next,{hour:"2-digit",minute:"2-digit"}):"sắp chạy");
  const b=$("bao");b.hidden=true;
@@ -172,9 +172,9 @@ async function xem(i,day=true){
   v.rank!=null?e("div",{class:"md"},MOC.map(([m,t])=>e("div",null,t,bd(v.moves[m]),v.moves[m].score!=null?(v.moves[m].score>0?"+":"")+so(v.moves[m].score)+" điểm":""))):null,
   ...muc("Nội dung",e("p",null,v.headline)),
   ...(v.use?muc("Bạn dùng được gì",e("p",null,v.use)):[]),
-  ...muc("Các lượt chấm",e("p",{class:"phu"},"AI đã xem "+(v.coverage>=.995?"trọn video":dai(v.watched)+" trong "+dai(v.seconds)+", mỗi lượt một đoạn khác nhau")+". Bấm vào mốc giờ để xem đúng đoạn ấy."),v.looks.map((x,n)=>e("div",{class:"yk"},e("em",null,"Lượt "+(n+1)+": "+so(x.q)+" điểm"),x.b?[" · ",e("a",{href:xemYT+"&t="+x.a+"s",target:"_blank",rel:"noopener"},dai(x.a)+" đến "+dai(x.b))]:x.sec?" · xem lướt "+x.sec+" giây":"",e("div",{class:"phu"},giamKhao(x.judge)),x.note&&v.looks.length>1?e("div",null,x.note):null)),
-   e("p",{style:"margin-top:8px"},(v.looks.length>1?"Các lượt lệch nhau "+so(v.check.spread)+" điểm. ":"")+(CACH[v.check.how]||"")+(v.margin!=null?" Điểm chất lượng "+so(v.q)+" có 80 % khả năng cách ý chung của các giám khảo AI không quá "+so(v.margin)+" điểm.":""))),
-  ...muc("Tám tiêu chí",Object.keys(ten.weights).map(x=>e("div",{class:"tc"},e("span",null,ten.criteria[x]+" ("+Math.round(ten.weights[x]*100)+" %)"),e("b",null,so(v.criteria[x],0)),e("u",{"aria-hidden":"true"},e("i",{style:"width:"+Math.max(0,Math.min(100,v.criteria[x]))+"%"}))))),
+  ...muc("Các lượt chấm",e("p",{class:"phu"},!v.watched?"Gemini chưa xem video này. Điểm đang là điểm đoán, sẽ được chỉnh khi Gemini xem.":"AI đã xem "+(v.coverage>=.995?"trọn video":dai(v.watched)+" trong "+dai(v.seconds)+", mỗi lượt một đoạn khác nhau")+". Bấm vào mốc giờ để xem đúng đoạn ấy."),v.looks.map((x,n)=>e("div",{class:"yk"},e("em",null,"Lượt "+(n+1)+": "+so(x.q)+" điểm"),x.b?[" · ",e("a",{href:xemYT+"&t="+x.a+"s",target:"_blank",rel:"noopener"},dai(x.a)+" đến "+dai(x.b))]:x.sec?" · xem lướt "+x.sec+" giây":"",e("div",{class:"phu"},giamKhao(x.judge)),x.note&&v.looks.length>1?e("div",null,x.note):null)),
+   e("p",{style:"margin-top:8px"},(v.looks.length>1?"Các lượt lệch nhau "+so(v.check.spread)+" điểm. ":"")+(v.check.guess!=null?(v.watched?"Điểm chất lượng ghép các lượt xem với điều máy đoán trước; bên nào đo được là sai ít hơn thì nặng hơn.":""):CACH[v.check.how]||"")+(v.margin!=null?" Điểm chất lượng "+so(v.q)+" có 80 % khả năng cách ý chung của các giám khảo AI không quá "+so(v.margin)+" điểm.":""))),
+  ...muc("Tám tiêu chí",Object.keys(ten.weights).filter(x=>v.criteria[x]!=null).map(x=>e("div",{class:"tc"},e("span",null,ten.criteria[x]+" ("+Math.round(ten.weights[x]*100)+" %)"),e("b",null,so(v.criteria[x],0)),e("u",{"aria-hidden":"true"},e("i",{style:"width:"+Math.max(0,Math.min(100,v.criteria[x]))+"%"}))))),
   ...muc("Cách tính điểm",e("p",null,ct()+" Chất lượng "+so(v.q)+", độ mới "+so(v.f)+", độ nổi bật của khách mời "+so(v.m)+(v.h!=null?", sức hút "+so(v.h):", chưa có số liệu sức hút nên phần này lấy theo chất lượng")+"."),luot(v.stats)?e("p",{class:"phu"},luot(v.stats)+", số của YouTube lúc "+luc(v.stats.at)):null),
   ...muc("Điểm phạt",v.penalties.length?gach(v.penalties.map(x=>(ten.penalties[x.code]||x.code)+": trừ "+so(x.points,0)+" điểm. "+(x.why||""))):e("p",null,"Không bị trừ.")),
   ...(v.history.length?muc("Lịch sử thứ hạng",bieuDo(v.history)):[]),

@@ -10,6 +10,9 @@ create table if not exists videos(id text primary key, title text, channel text,
   why text default '', first_seen text, checked text, triage text, priority real default 0, tries int default 0, read_to int default 0, twin text);
 create index if not exists v_state on videos(state, priority);
 create table if not exists looks(video text, n int, judge text, model text, a int, b int, json text, q real, at text, primary key(video, n));
+create table if not exists texts(video text primary key, model text, q real, at text);
+create table if not exists intros(video text primary key, model text, note text, use text, at text);
+create table if not exists priors(video text primary key, n int, q real);
 create table if not exists study(at text primary key, json text);
 create table if not exists results(video text primary key, json text, at text);
 create table if not exists score_log(video text, at text, q real, r real, conf real, why text);
@@ -83,6 +86,14 @@ class Store:
     def look(self, i, judge, model, a, b, d, q, at):
         n = self.one("select coalesce(max(n), 0) + 1 n from looks where video = ?", i)["n"]; self.do("insert into looks values(?,?,?,?,?,?,?,?,?)", i, n, judge, model, a, b, json.dumps(d, ensure_ascii=False), round(q, 2), at)
         self.do("update videos set state = 'seen', tries = 0 where id = ?", i)
+    def texts(self): return {r["video"]: (r["model"], r["q"]) for r in self.q("select * from texts")}
+    def text(self, i, model, q, at): self.do("insert or replace into texts values(?, ?, ?, ?)", i, model, q, at)
+    def priors(self): return {r["video"]: (r["n"], r["q"]) for r in self.q("select * from priors")}
+    def prior(self, i, n, q): self.do("insert or replace into priors values(?, ?, ?)", i, n, q)
+    def intros(self): return {r["video"]: {"note": r["note"], "use": r["use"]} for r in self.q("select * from intros")}
+    def intro(self, i, model, note, use, at): self.do("insert or replace into intros values(?, ?, ?, ?, ?)", i, model, note, use, at)
+    def forget(self, i):
+        for t in ("looks", "results", "texts", "intros", "priors"): self.do(f"delete from {t} where video = ?", i)
     def state(self, i, s, why=""): self.do("update videos set state = ?, why = ? where id = ?", s, why[:400], i)
 
     def result(self, i): r = self.one("select json from results where video = ?", i); return json.loads(r["json"]) if r else None
@@ -135,4 +146,5 @@ class Store:
         # thông tin video không dùng nữa thì không giữ quá 30 ngày; chỉ để lại mã để khỏi xét lại
         self.do("update videos set title = '', channel = '', descr = '', thumb = '', triage = null where state in ('skip', 'away', 'gone', 'unreadable') and checked < ?", (now - timedelta(days=30)).isoformat())
         self.do("delete from stats where at < ? or video in (select id from videos where state in ('skip', 'away', 'gone', 'unreadable'))", (now - timedelta(days=30)).isoformat()); self.do("delete from looks where video in (select id from videos where state in ('skip', 'away', 'gone', 'unreadable') and checked < ?)", (now - timedelta(days=30)).isoformat())
+        for t in ("texts", "intros", "priors"): self.do(f"delete from {t} where video not in (select id from videos where title <> '')")
         self.do("delete from runs where at < ?", (now - timedelta(days=40)).isoformat()); self.do("delete from study where at < ?", (now - timedelta(days=120)).isoformat())

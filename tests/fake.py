@@ -1,4 +1,4 @@
-"""Máy chủ giả cho kiểm thử: YouTube và Gemini. Không gọi mạng thật."""
+"""Máy chủ giả cho kiểm thử: YouTube, Gemini và cổng AI miễn phí khác. Không gọi mạng thật."""
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -10,6 +10,8 @@ CFG = {"viewer": "an engineer who draws in CAD", "companies": {"OpenAI": "openai
        "people": {"OpenAI": ["Sam Altman", "Mark Chen"], "Anthropic": ["Dario Amodei", "Boris Cherny"], "xAI": ["Elon Musk"], "Google": ["Demis Hassabis"], "khác": [f"Person {n}" for n in range(1, 400)]},
        "channels": {"Kênh A": "UC" + "a" * 22, "Kênh B": "UC" + "b" * 22}, "queries": ["OpenAI interview", "Anthropic interview"], "searches_per_run": 1, "searches_when_short": 2, "max_age_days": 365, "min_seconds": 600, "max_seconds": 14400, "languages": ["en"],
        "board": {"size": 10, "same_person": 2, "each_company": 1, "least": 50}, "token": {"all_per_day": 5_000_000, "top10_share": .2}, "limits": {"youtube_units_per_day": 8000, "youtube_searches_per_day": 48, "ai_calls_per_day": 5000, "video_minutes_per_day": 6000}}
+
+OTHER = {"url": "https://api.kilo.ai/api/gateway", "models": ["nhanh/free", "du-phong/free", "tra-tien/pro"], "calls_per_run": 40, "calls_per_day": 200}
 
 
 def vid(n, title=None, seconds=1800, age=2, channel="Kênh A", guest=None, **k):
@@ -37,6 +39,10 @@ class World(Net):
             if "gemini" in self.down: raise Lost("mất mạng")
             if url.endswith("/models"): return 200, {}, json.dumps({"models": [{"name": "models/" + m, "supportedGenerationMethods": ["generateContent"]} for m in ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.1-pro", "gemini-3.5-flash-lite-image")]})
             return 200, {}, json.dumps({"candidates": [{"content": {"parts": [{"text": json.dumps(self.gemini(url, body), ensure_ascii=False)}]}, "finishReason": "STOP"}], "usageMetadata": {"totalTokenCount": 1000, "promptTokenCount": 900, "candidatesTokenCount": 100}})
+        if "api.kilo.ai" in url:
+            if "kilo" in self.down: raise Lost("mất mạng")
+            if url.endswith("/models"): return 200, {}, json.dumps({"data": [{"id": m, "pricing": {"prompt": p, "completion": p, **({"request": r} if r else {})}} for m, p, r in self.prices] + [{"id": "khong-gia/free"}]})
+            out = self.other(body["model"], body["messages"][0]["content"]); return 200, {}, json.dumps({"choices": [{"message": {"content": out if isinstance(out, str) else "Đây ạ:\n```json\n" + json.dumps(out, ensure_ascii=False) + "\n```"}}], "usage": {"total_tokens": 3000, "cost": self.cost}})
         return 200, {}, "{}"
 
     def youtube(self, what, p):
@@ -62,5 +68,17 @@ class World(Net):
             for n, t in re.findall(r"(?m)^(\d+)\. <<<(.*?)>>>", text): v = self.by_title(t); self.sifted.append(v["id"]); out.append({"n": int(n), "kind": v.get("kind", "full"), "ai": "cooking" not in t, "guest": v["guest"], "org": v.get("org", "none"), "k": v.get("k", 70), "u": v.get("u", 60)})
             return {"videos": out}
         raise AssertionError(keys)
+    prices = [("nhanh/free", "0", None), ("du-phong/free", "0.0000000", None), ("tra-tien/pro", "0.000001", None)]; cost = 0; broken = (); misread = {}
+    def other(self, model, text):
+        """AI miễn phí không phải Gemini. misread: {mã: [loại đọc ra ở từng lần]}; broken: mô hình trả lời hỏng; text: điểm nó đoán từ chữ."""
+        self.others = getattr(self, "others", []); self.others.append((model, "sàng" if "Wanted: real interviews" in text else "chấm" if "You estimate" in text else "xác nhận"))
+        if model in self.broken: return "Xin lỗi, tôi không làm được."
+        if "Wanted: real interviews" in text:
+            out = []; self.reads = getattr(self, "reads", {})
+            for n, t in re.findall(r"(?m)^(\d+)\. <<<(.*?)>>>", text): v = self.by_title(t); i = v["id"]; k = self.reads[i] = self.reads.get(i, -1) + 1; l = self.misread.get(i, [v.get("kind", "full")]); out.append([int(n), l[min(k, len(l) - 1)], int("cooking" not in t), v["guest"], v.get("org", "none")])
+            return {"videos": out}
+        if "You estimate how good interviews" in text: return {"scores": [max(0, min(100, self.by_title(t).get("text", 70))) for t in re.findall(r"(?m)^Video \d+: <<<(.*?)>>>", text)]}
+        if "expected guest" in text: return {"videos": [[int(n), int(self.by_title(t).get("there", True)), f"Khách nói về mục số {int(self.by_title(t)['id'][3:])} theo đúng mô tả", "Thử hỏi AI từng bước khi vẽ"] for n, t in re.findall(r"(?m)^Video (\d+): <<<(.*?)>>>", text)]}
+        raise AssertionError(text[:200])
     habit = {}
     def turn(self, i): self.turns = getattr(self, "turns", {}); self.turns[i] = self.turns.get(i, -1) + 1; return self.turns[i]

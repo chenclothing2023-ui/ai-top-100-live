@@ -1,13 +1,14 @@
 """
 Học trò: một mô hình nhỏ chạy ngay trên máy chủ, không tốn token. Nó học từ mọi lượt AI đã chấm để đoán trước điểm chất lượng Q, và biết mình đoán sai cỡ nào.
-Học trò KHÔNG cho điểm. Nó chỉ quyết định nên tốn token vào đâu: video nào chắc chắn không lọt bảng thì khỏi xem, video nào điểm AI khớp với điều đã học thì khỏi chấm thêm lượt nữa.
-Càng nhiều video đã chấm thì đoán càng sát, nên càng về sau càng ít lượt AI cho mỗi video. Số đo sai số luôn lấy từ những video nó CHƯA được thấy khi học.
+Điều nó đoán được ghép với các lượt AI đã xem thành điểm chất lượng (blend). Nhờ vậy buổi nào cũng xếp hạng được ngay, không phải đợi Gemini, và Gemini chỉ cần xem một lượt những buổi lọt bảng.
+Càng nhiều video đã chấm thì đoán càng sát. Số đo sai số luôn lấy từ những video nó CHƯA được thấy khi học.
 """
 import math
 import re
 from collections import defaultdict
 
 FAIR = 5.0 # điểm hiện ra được coi là đúng khi cách điểm thật của hội đồng AI không quá chừng này
+SURE = 4.0 # học trò không bao giờ được tự nhận là sai ít hơn chừng này. Đo thật: 3 tới 5 đều cho điểm ghép sát như nhau
 
 
 def phi(x): return .5 * (1 + math.erf(x / math.sqrt(2)))
@@ -32,9 +33,9 @@ def solve(A, b):
 
 
 WORD = re.compile(r"[a-z][a-z0-9.+-]{2,}")
-def features(v, t, h):
-    """Những gì biết được mà không tốn token: kết quả sàng tiêu đề, độ dài, tuổi, sức hút, kênh, vài chữ trong tiêu đề. t: kết quả sàng. h: sức hút 0–100 hoặc None."""
-    m = max(.5, v["seconds"] / 60); f = {"": 1.0, "k": (t.get("k", 50) - 50) / 20, "i": (t.get("i", 50) - 50) / 20, "u": (t.get("u", 50) - 50) / 20, "hype": (t.get("hype", 20) - 20) / 20, "dài": (math.log(m) - 2.7) / 1.2, "rất ngắn": 1.0 * (m < 3), "h": ((h if h is not None else 50) - 50) / 15, "không h": 1.0 * (h is None)}
+def features(v, t, h, x=None):
+    """Những gì biết được mà không tốn token: kết quả sàng tiêu đề, độ dài, tuổi, sức hút, kênh, vài chữ trong tiêu đề. t: kết quả sàng. h: sức hút 0–100 hoặc None. x: điểm AI khác chấm từ chữ, đã trừ mức quen cho của nó, hoặc None."""
+    m = max(.5, v["seconds"] / 60); f = {"": 1.0, "k": (t.get("k", 50) - 50) / 20, "i": (t.get("i", 50) - 50) / 20, "u": (t.get("u", 50) - 50) / 20, "hype": (t.get("hype", 20) - 20) / 20, "dài": (math.log(m) - 2.7) / 1.2, "rất ngắn": 1.0 * (m < 3), "h": ((h if h is not None else 50) - 50) / 15, "không h": 1.0 * (h is None), "chữ": max(-3.0, min(3.0, (x or 0) / 10)), "không chữ": 1.0 * (x is None)}
     f["f:" + t.get("format", "other")] = 1.0
     for x in t.get("topics", [])[:4]: f["t:" + x] = .7
     if (t.get("guest") or "").strip(): f["khách"] = 1.0
@@ -72,8 +73,8 @@ class Student:
             if best is None or mse < best[0]: best = (mse, w, loo)
         mse, w, loo = best; self.w = dict(zip(keep, w)); self.err = math.sqrt(mse); self.loo = [p + self.mean for p in loo]
         flat = sum(y * y for y in Y) / (self.n - 1) # không hơn cách đoán bừa bằng mức trung bình thì nhận là chưa học được gì
-        if mse >= flat: self.w = {}; mse = flat; self.err = math.sqrt(flat)
-        self.corr = corr(self.loo, [q for _, q, _ in rows]); self.sd = math.sqrt(max(4.0, mse - noise * sum(1 / max(1, k) for _, _, k in rows) / self.n))
+        if mse >= flat: self.w = {}; mse = flat; self.err = math.sqrt(flat); self.loo = [(self.mean * self.n - q) / (self.n - 1) for _, q, _ in rows]
+        self.corr = corr(self.loo, [q for _, q, _ in rows]); self.sd = math.sqrt(max(SURE ** 2, mse - noise * sum(1 / max(1, k) for _, _, k in rows) / self.n))
 
     def guess(self, f): return max(0.0, min(100.0, self.mean + sum(self.w.get(k, 0.0) * x for k, x in f.items())))
 
@@ -99,6 +100,14 @@ def habits(rounds):
     return {j: round(max(-15.0, min(15.0, x)), 2) for j, x in b.items()}
 
 
+def level(texts, weight=20):
+    """Điểm chấm từ chữ của mỗi video, tính theo độ lệch so với mức quen cho của chính AI đã chấm, vì mỗi AI rộng hay chặt một kiểu. texts: {video: (AI, Q)}."""
+    if not texts: return {}
+    by = defaultdict(list); all_ = sum(q for _, q in texts.values()) / len(texts)
+    for m, q in texts.values(): by[m].append(q)
+    mid = {m: (sum(l) + weight * all_) / (len(l) + weight) for m, l in by.items()}; return {i: q - mid[m] for i, (m, q) in texts.items()}
+
+
 def scatter(rounds, start=25.0, weight=12):
     """Phương sai của một lượt chấm: cùng một video, hai lượt độc lập khác nhau cỡ nào. Chưa đủ mẫu thì tựa vào số đã đo sẵn (start)."""
     s, n = 0.0, 0
@@ -107,18 +116,13 @@ def scatter(rounds, start=25.0, weight=12):
     return (s + start * weight) / (n + weight), n
 
 
-def trust(qs, guess, sd, noise):
+def blend(qs, guess, sd, noise):
     """
-    Điểm trung bình của các lượt AI đáng tin cỡ nào: xác suất nó cách điểm thật của hội đồng AI không quá năm điểm, và khoảng sai số ± ở mức 80 %.
-    Mỗi lượt AI là một lần đo có sai số; điều học trò đoán là một lần đo nữa, càng học giỏi càng nặng cân. AI và học trò nói ngược nhau thì con số này tụt xuống, và video được chấm thêm.
+    Ghép điểm các lượt AI xem với điều học trò đoán khi chưa thấy điểm của chính video này. Mỗi bên nặng bao nhiêu là do sai số đo được của nó: một lượt xem thường sai cỡ tám điểm, học trò cỡ bốn.
+    Trả về (điểm ghép, xác suất điểm ấy cách điểm thật của hội đồng AI không quá năm điểm, khoảng sai số ± ở mức 80 %, học trò nặng mấy phần).
+    Đo trên 105 video được xem nhiều lần, so với các lượt xem khác: bình phương sai số của một lượt xem đứng một mình là 60, ghép với học trò còn 9. Vì vậy thường chỉ cần xem một lượt.
     """
-    if not qs: return 0.0, None
-    n = len(qs); m = sum(qs) / n; own = noise
-    if n > 1: own = (noise * 6 + sum((q - m) ** 2 for q in qs)) / (6 + n - 1) # chính video này làm các lượt lệch nhau nhiều thì sai số của nó cũng lớn hơn
-    prec = n / own + 1 / sd ** 2; mid = (m * n / own + guess / sd ** 2) / prec; s = math.sqrt(1 / prec)
-    p = phi((m + FAIR - mid) / s) - phi((m - FAIR - mid) / s); lo, hi = 0.0, 60.0
-    for _ in range(40):
-        x = (lo + hi) / 2
-        if phi((m + x - mid) / s) - phi((m - x - mid) / s) < .8: lo = x
-        else: hi = x
-    return round(100 * p, 1), round(hi, 1)
+    n = len(qs); own = noise # chưa có lượt nào thì điểm là điều học trò đoán
+    if n > 1: m = sum(qs) / n; own = (noise * 6 + sum((q - m) ** 2 for q in qs)) / (6 + n - 1) # chính video này làm các lượt lệch nhau nhiều thì sai số của nó cũng lớn hơn
+    look, prior = n / own, 1 / sd ** 2; s = math.sqrt(1 / (look + prior)); mid = (sum(qs) / own + guess * prior) * s * s
+    return mid, round(100 * (2 * phi(FAIR / s) - 1), 1), round(1.2816 * s, 1), prior * s * s
