@@ -82,12 +82,6 @@ def freshness(kind, published, now, superseded=False):
     return f * (.5 if superseded else 1)
 
 
-def match(tags, interests):
-    """M: hợp với mối quan tâm khai trong cấu hình. Không dùng lịch sử xem của ai."""
-    def hit(kind, most): return min(most, len(set(tags.get(kind, [])) & set(interests.get(kind, []))))
-    return min(100.0, 40 + 12 * hit("topics", 3) + 8 * hit("companies", 2) + 8 * hit("people", 1))
-
-
 def status(conf, n, spread, watched, doubt=False):
     """main: vào bảng; wait: cần chấm thêm. Phải được xem thật ít nhất một đoạn, đủ tin cậy, hai lượt lệch quá 10 điểm thì phải có lượt ba, và lỗi mới một lượt nêu (doubt) thì phải có lượt hai xác nhận hay bác bỏ."""
     return "main" if watched and conf >= MIN_CONFIDENCE and not (n == 2 and spread > GAP) and not (n == 1 and doubt) else "wait"

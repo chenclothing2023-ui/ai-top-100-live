@@ -13,5 +13,4 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - run: python3 -W ignore -m unittest tests.test_all tests.test_arena
-      - run: bash tests/thu_kho.sh
+      - run: bash tests/chay.sh

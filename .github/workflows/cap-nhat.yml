@@ -1,5 +1,5 @@
-# Cập nhật bảng AI TOP 100 mỗi giờ, chạy trên máy chủ của GitHub nên không cần mở app hay bật máy tính.
-name: Cập nhật AI TOP 100
+# Cập nhật bảng AI TOP 10 mỗi giờ, chạy trên máy chủ của GitHub nên không cần mở app hay bật máy tính.
+name: Cập nhật AI TOP 10
 on:
   schedule:
     # GitHub hay chạy trễ hoặc bỏ lượt lúc đông. Đặt ba mốc mỗi giờ; mốc nào chưa đủ một giờ kể từ lần cập nhật trước thì tự bỏ qua sau vài giây.

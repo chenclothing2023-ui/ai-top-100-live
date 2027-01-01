@@ -34,7 +34,7 @@ luu() {
   nguyen $D/kho.db; f="kho-$(( $(date +%s) / 3600 % 4 )).db.gz"
   python3 -I -c "import sqlite3; c = sqlite3.connect('$D/kho.db'); c.execute('pragma wal_checkpoint(truncate)'); c.execute('vacuum')"
   gzip -c $D/kho.db > "$f"
-  gh release view kho >/dev/null 2>&1 || gh release create kho --title "Kho dữ liệu" --notes "Kho điểm và lịch sử của AI TOP 100. Máy tự cập nhật, đừng xoá." --target "${GITHUB_SHA:-main}"
+  gh release view kho >/dev/null 2>&1 || gh release create kho --title "Kho dữ liệu" --notes "Kho điểm và lịch sử của AI TOP 10. Máy tự cập nhật, đừng xoá." --target "${GITHUB_SHA:-main}"
   gh release upload kho "$f" --clobber; rm -f "$f"
   python3 -I -c "import json; json.load(open('$D/bang.json', encoding='utf8'))['videos']" 2>/dev/null || { echo "Chưa có bảng hợp lệ để đăng"; return 0; }
   t=$(mktemp -d); cp -r $D/. "$t"; rm -f "$t"/kho.db* "$t"/*.tmp; cp web/index.html "$t"/; touch "$t"/.nojekyll

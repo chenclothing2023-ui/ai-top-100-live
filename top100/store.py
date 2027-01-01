@@ -20,14 +20,6 @@ create index if not exists s_video on snap_rows(video, at);
 create table if not exists board(video text primary key, first_in text, last_in text, hours real default 0, best int, best_at text);
 create table if not exists used(day text, what text, n real, primary key(day, what));
 create table if not exists cache(key text primary key, tag text, body text, at text);
-create table if not exists profiles(video text primary key, json text, state text, tries int default 0, tokens int, model text, at text);
-create table if not exists elo(video text primary key, elo real, base real, games int default 0, w int default 0, d int default 0, l int default 0, active int default 0, joined text, last text);
-create table if not exists cups(id integer primary key, started text, ended text, rounds int, n int);
-create table if not exists entries(cup int, video text, points real default 0, bye int default 0, primary key(cup, video));
-create table if not exists matches(id integer primary key, cup int, round int, a text, b text, state text, flip int, json text, result real, ea real, eb real, delta real, tries int default 0, at text, unique(cup, round, a), unique(cup, round, b));
-create index if not exists m_a on matches(a, at); create index if not exists m_b on matches(b, at); create index if not exists m_state on matches(state);
-create table if not exists arena_snaps(at text, video text, rank int, elo real, primary key(at, video));
-create table if not exists arena_runs(at text primary key, json text);
 create table if not exists notes(k text primary key, v text);
 create table if not exists runs(at text primary key, end text, ok int, note text);
 create table if not exists lease(id int primary key check(id = 1), owner text, until text);
@@ -141,6 +133,6 @@ class Store:
             if keep[a[:10]] != a: self.do("delete from snap_rows where at = ?", a); self.do("delete from snaps where at = ?", a)
         self.do("delete from used where day < ?", (now - timedelta(days=40)).date().isoformat()); self.do("delete from cache where at < ?", (now - timedelta(days=60)).isoformat())
         # thông tin video không dùng nữa thì không giữ quá 30 ngày; chỉ để lại mã để khỏi xét lại
-        self.do("update videos set title = '', channel = '', descr = '', thumb = '', triage = null where state in ('skip', 'gone', 'unreadable') and checked < ?", (now - timedelta(days=30)).isoformat())
-        self.do("delete from stats where at < ? or video in (select id from videos where state in ('skip', 'gone', 'unreadable'))", (now - timedelta(days=30)).isoformat()); self.do("delete from looks where video in (select id from videos where state in ('skip', 'gone', 'unreadable') and checked < ?)", (now - timedelta(days=30)).isoformat())
+        self.do("update videos set title = '', channel = '', descr = '', thumb = '', triage = null where state in ('skip', 'away', 'gone', 'unreadable') and checked < ?", (now - timedelta(days=30)).isoformat())
+        self.do("delete from stats where at < ? or video in (select id from videos where state in ('skip', 'away', 'gone', 'unreadable'))", (now - timedelta(days=30)).isoformat()); self.do("delete from looks where video in (select id from videos where state in ('skip', 'away', 'gone', 'unreadable') and checked < ?)", (now - timedelta(days=30)).isoformat())
         self.do("delete from runs where at < ?", (now - timedelta(days=40)).isoformat()); self.do("delete from study where at < ?", (now - timedelta(days=120)).isoformat())

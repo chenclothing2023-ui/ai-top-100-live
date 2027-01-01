@@ -46,10 +46,9 @@ class YouTube:
             raise
         return [(i["contentDetails"]["videoId"], i["contentDetails"].get("videoPublishedAt", "")) for i in b.get("items", [])]
 
-    def search(self, q, now, days=None, order="relevance", length=None, live=False):
-        p = dict(part="id", type="video", q=q, maxResults=50, order=order, relevanceLanguage="vi" if re.search("[ăâđêôơưạ-ỹ]", q.lower()) else "en", safeSearch="moderate", videoEmbeddable="true")
+    def search(self, q, now, days=None, length=None):
+        p = dict(part="id", type="video", q=q, maxResults=50, order="relevance", relevanceLanguage="en", safeSearch="moderate", videoEmbeddable="true")
         if length: p["videoDuration"] = length
-        if live: p["eventType"] = "live"
         if days: p["publishedAfter"] = (now - timedelta(days=days)).strftime("%Y-%m-%dT00:00:00Z")
         return [i["id"]["videoId"] for i in self.ask("search", 100, now, **p).get("items", []) if "videoId" in i.get("id", {})]
 
@@ -68,8 +67,20 @@ class YouTube:
         return out
 
 
-def find(yt, cfg, now, turn, log):
-    """Một lượt tìm: mọi kênh trong danh sách, thêm vài câu tìm kiếm xoay vòng theo giờ. Trả về {mã: nguồn}. Lỗi ở một nguồn không làm hỏng cả lượt."""
+def asks(cfg):
+    """Hai danh sách câu tìm: những người nổi bật nhất và bốn công ty, rồi tới những người còn lại."""
+    stars = cfg["stars"]; rest = [n for l in cfg["people"].values() for n in l if n not in stars]
+    return [f'"{n}" interview' for n in stars] + cfg["queries"], [f'"{n}" interview AI' for n in rest]
+
+
+def turn(c, cfg):
+    """Câu tìm thứ c: cứ ba câu thì hai câu cho nhóm đầu. Mỗi câu luân phiên: một vòng tìm buổi dài trong cả năm, một vòng tìm buổi mới trong 30 ngày. Trả về (câu, số ngày, độ dài)."""
+    first, rest = asks(cfg); l, j = (rest, c // 3) if c % 3 == 2 and rest else (first, c - c // 3)
+    return l[j % len(l)], *((cfg["max_age_days"], "long") if (j // len(l) + j % len(l)) % 2 == 0 else (30, None))
+
+
+def find(yt, cfg, now, log, short=False):
+    """Một lượt tìm: mọi kênh trong danh sách, thêm vài câu tìm theo tên người, xoay vòng. short: bảng còn thiếu video thì tìm nhiều hơn. Trả về {mã: nguồn}. Lỗi ở một nguồn không làm hỏng cả lượt."""
     got = {}; fails = 0
     for name, cid in cfg["channels"].items():
         try:
@@ -79,36 +90,12 @@ def find(yt, cfg, now, turn, log):
         except (Refused, Lost) as e:
             fails += 1; log(f"Kênh {name}: {e}")
             if fails >= 5 and not got: raise Lost("không gọi được YouTube Data API: " + str(e))
-    how = turn % 2 == 1 and bool(cfg.get("howto")); qs = cfg["howto"] if how else cfg["queries"]; n = cfg["searches_per_run"]; turn_ = turn // 2 if cfg.get("howto") else turn # một giờ tìm theo chủ đề, một giờ tìm hướng dẫn, mẹo, skill, repo
-    for k in range(n):
-        q = qs[(turn_ * n + k) % len(qs)]; recent = (turn_ + k) % 3 != 0 # hai lần tìm video mới thì một lần tìm video hay của mọi thời; hướng dẫn mau cũ nên chỉ lùi tới sáu tháng
+    at = yt.store.note("câu tìm") or 0
+    for _ in range(cfg["searches_when_short"] if short else cfg["searches_per_run"]):
+        q, days, length = turn(at, cfg)
         try:
-            for i in yt.search(q, now, days=14 if recent else 180 if how else None): got.setdefault(i, "tìm " + q)
+            for i in yt.search(q, now, days=days, length=length): got.setdefault(i, "tìm " + q)
         except NoQuota as e: log(str(e)); break
-        except (Refused, Lost) as e: log(f"Tìm “{q}”: {e}")
-    if cfg.get("live") and turn % 3 == 0: # ba giờ một lần tìm buổi đang phát trực tiếp, để đo được số người xem trước khi nó kết thúc
-        try:
-            for i in yt.search(cfg["live"][turn // 3 % len(cfg["live"])], now, order="viewCount", live=True): got.setdefault(i, "đang phát trực tiếp")
-        except (NoQuota, Refused, Lost) as e: log(f"Tìm buổi phát trực tiếp: {e}")
-    more = (cfg.get("arena") or {}).get("queries") or []
-    if more and turn % 2 == 0: # hai giờ một lần tìm cho đấu trường, không giới hạn ngày đăng nên gặp cả video cũ
-        try:
-            for i in yt.search(more[turn // 2 % len(more)], now): got.setdefault(i, "đấu trường")
-        except (NoQuota, Refused, Lost) as e: log(f"Tìm cho đấu trường: {e}")
-    who, long = person(cfg, turn)
-    if who:
-        try:
-            for i in yt.search(f"{who} interview AI", now, days=None if long else 30, length="long" if long else None): got.setdefault(i, "phỏng vấn " + who)
-        except (NoQuota, Refused, Lost) as e: log(f"Tìm phỏng vấn {who}: {e}")
+        except (Refused, Lost) as e: log(f"Tìm {q}: {e}")
+        at += 1; yt.store.note("câu tìm", at)
     return got
-
-
-def person(cfg, turn):
-    """
-    Mỗi giờ tìm phỏng vấn của một người nổi tiếng về AI. Người trong mục 'interests' được tìm xen kẽ một giờ một lần, những người còn lại chia nhau các giờ kia.
-    Mỗi người luân phiên: một vòng tìm phỏng vấn dài của mọi thời, một vòng tìm phỏng vấn mới trong 30 ngày. Trả về (tên, có tìm mọi thời không).
-    """
-    first, rest = cfg.get("interests", {}).get("people", []), cfg.get("people", []); names = first if turn % 2 == 0 and first else rest or first
-    if not names: return None, False
-    k = turn // 2 if first and rest else turn
-    return names[k % len(names)], (k // len(names) + k % len(names)) % 2 == 0

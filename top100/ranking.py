@@ -1,11 +1,10 @@
-"""Xếp hạng, biến động, các bảng phụ và chống trùng. Biến động thứ hạng không bao giờ được cộng vào điểm."""
+"""Xếp hạng, chọn 10 video vào bảng, biến động và chống trùng. Biến động thứ hạng không bao giờ được cộng vào điểm."""
 import re
 import unicodedata
 from datetime import timedelta
 
 from .scoring import when
 
-SIZE = 100
 WINDOWS = {"1h": timedelta(hours=1), "24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 
 
@@ -24,11 +23,16 @@ def alike(a, b):
     return max(j(words(a["title"]), words(b["title"])) * (.9 if abs(a["seconds"] - b["seconds"]) <= max(20, .05 * a["seconds"]) else .6), j(text(a), text(b)))
 
 
-def dedupe(items, same=.62, judged=()):
-    """Nội dung trùng: giữ video xếp trên. judged là các cặp AI đã so trực tiếp và kết luận là trùng. Trả về (giữ, {bỏ: giữ thay})."""
-    pairs = {frozenset(p) for p in judged}; keep, gone = [], {}
+def again(a, b):
+    """Cùng một buổi nói chuyện đăng lại ở kênh khác: cùng khách chính, dài gần bằng nhau và đăng cách nhau không quá hai tuần."""
+    return bool(a.get("key")) and a["key"] == b.get("key") and abs(a["seconds"] - b["seconds"]) <= max(20, .02 * a["seconds"]) and abs(when(a["published"]) - when(b["published"])) <= timedelta(days=14)
+
+
+def dedupe(items, same=.62):
+    """Nội dung trùng: giữ video xếp trên. Trả về (giữ, {bỏ: giữ thay})."""
+    keep, gone = [], {}
     for v in order(items):
-        twin = next((k for k in keep if frozenset((k["id"], v["id"])) in pairs or alike(k, v) >= same), None)
+        twin = next((k for k in keep if again(k, v) or alike(k, v) >= same), None)
         if twin: gone[v["id"]] = twin["id"]
         else: keep.append(v)
     return keep, gone
@@ -58,26 +62,33 @@ def gone(ranks, old):
     return [{"id": i, "was": r[0]} for i, r in sorted((old or {}).items(), key=lambda x: x[1][0]) if i not in ranks]
 
 
-def boards(rows, now):
-    """Các bảng phụ, mỗi bảng là danh sách mã video. rows đã xếp hạng và có 'moves'."""
-    top = lambda f, n=10, key=None: [v["id"] for v in (sorted(filter(f, rows), key=key) if key else list(filter(f, rows)))[:n]]
-    has = lambda t: lambda v: t in v["tags"].get("topics", [])
-    move = lambda v: v["moves"]["24h"] if v["moves"]["24h"]["state"] in ("up", "down", "same") else v["moves"]["1h"]
-    fresh = lambda v, h: now - when(v["published"]) <= timedelta(hours=h)
-    return {
-        "live": [v["id"] for v in rows],
-        "must": top(lambda v: v["score"] >= 80 and v["confidence"] >= 75),
-        "research": top(has("research"), SIZE), "agents": top(has("agents"), SIZE), "coding": top(has("coding"), SIZE),
-        "howto": top(lambda v: v["format"] in ("tutorial", "tips", "repo") and v["criteria"]["U"] >= 50, SIZE),
-        "interviews": top(lambda v: v["format"] == "interview", SIZE), "agi": top(has("agi"), SIZE),
-        "risers": top(lambda v: move(v)["state"] == "up", key=lambda v: (-move(v)["by"], v["rank"])),
-        "fallers": top(lambda v: move(v)["state"] == "down", key=lambda v: (-move(v)["by"], v["rank"])),
-        "new": top(lambda v: v["moves"]["1h"]["state"] in ("new", "re") or v["moves"]["24h"]["state"] == "new", 20),
-        "breaking": top(lambda v: fresh(v, 72) and v["shelf"] in ("news", "fast") and v["criteria"]["I"] >= 60, key=lambda v: (-v["criteria"]["I"], v["rank"])),
-        "valuable": top(lambda v: True, key=lambda v: (-worth(v), v["rank"])),
-    }
+def choose(items, size, same, companies, seats, least):
+    """
+    Chọn video vào bảng từ danh sách đã bỏ trùng. Lấy từ điểm cao xuống, mỗi khách mời không quá `same` video. Công ty nào trong `companies` chưa có đủ `seats` chỗ
+    mà có video từ `least` điểm trở lên thì được nhường chỗ của video thấp điểm nhất không phải đại diện duy nhất của công ty khác. Thứ hạng cuối cùng vẫn xếp theo điểm.
+    """
+    pick, n = [], {}
+    def fits(v): return n.get(v["key"], 0) < same
+    def add(v): pick.append(v); n[v["key"]] = n.get(v["key"], 0) + 1
+    l = order(items)
+    for v in l:
+        if len(pick) < size and fits(v): add(v)
+    for c in companies:
+        for v in [v for v in l if v["company"] == c and v["score"] >= least and v not in pick]:
+            have = {x: sum(p["company"] == x for p in pick) for x in companies}
+            if have[c] >= seats: break
+            if not fits(v): continue
+            if len(pick) >= size:
+                out = next((p for p in reversed(order(pick)) if have.get(p["company"], seats + 1) > seats), None)
+                if out is None: break
+                pick.remove(out); n[out["key"]] -= 1
+            add(v)
+    return order(pick)
 
 
-def worth(v):
-    """Most Valuable: kiến thức thu được trên thời gian bỏ ra."""
-    c = v["criteria"]; return .5 * c["K"] + .3 * c["T"] + .2 * c["U"]
+def need(v, pick, size, same, companies, seats):
+    """Điểm mà video v phải vượt qua để vào bảng; None là còn chỗ cho nó."""
+    mine = [p["score"] for p in pick if p["key"] == v["key"] and p["id"] != v["id"]]
+    if len(mine) >= same: return min(mine)
+    if len(pick) < size or v["company"] in companies and sum(p["company"] == v["company"] and p["id"] != v["id"] for p in pick) < seats: return None
+    return min(p["score"] for p in pick)
