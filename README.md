@@ -28,6 +28,7 @@ Máy chủ không thấy được app đã dùng bao nhiêu token; nó chỉ gi�
 
 - Lọc người và công ty bằng cách so chữ trong tiêu đề và mô tả, không hỏi AI.
 - Chỉ hỏi AI về tiêu đề chưa từng hỏi; bảng đã đủ 10 thì gom tiêu đề lại, 6 giờ hỏi một lần. Mỗi tiêu đề chỉ hỏi một lần trong đời.
+- Một lượt chạy hỏi tối đa hai câu về tiêu đề (60 video, đông người xem hỏi trước). Còn đủ buổi hay đang chờ xem thì chưa hỏi thêm tiêu đề, để dành token cho việc xem và chấm.
 - Chỉ xem video có từ 20 % cơ hội vào bảng. Buổi đăng lại ở kênh khác thì không chấm lần nữa.
 - Không có gì mới thì cả lượt chạy không tốn token nào.
 
