@@ -1,7 +1,8 @@
 {
+ "daily_at": "15:07",
  "viewer": "an engineer who draws machine parts in CAD and SolidWorks, not an IT person, who is learning how to use AI tools such as ChatGPT, Claude, Gemini and Grok at work",
  "token": {"all_per_day": 300000, "top10_share": 0.2},
- "free_ai": {"url": "https://api.kilo.ai/api/gateway", "models": ["upstage/solar-mini-4-5-free", "particle-ai/particle-1:free"], "calls_per_run": 40, "calls_per_day": 300, "seconds_per_run": 300},
+ "free_ai": {"url": "https://api.kilo.ai/api/gateway", "models": ["upstage/solar-mini-4-5-free", "particle-ai/particle-1:free"], "calls_per_run": 120, "calls_per_day": 300, "seconds_per_run": 600},
  "board": {"size": 10, "same_person": 2, "each_company": 1, "least": 70, "quiet_views": 10000},
  "companies": {"OpenAI": "openai|chatgpt|codex", "Anthropic": "anthropic|claude", "xAI": "xai|grok", "Google": "google|gemini|deepmind"},
  "stars": ["Sam Altman", "Greg Brockman", "Dario Amodei", "Daniela Amodei", "Elon Musk", "Demis Hassabis", "Sundar Pichai", "Jensen Huang", "Satya Nadella", "Mark Zuckerberg", "Ilya Sutskever", "Andrej Karpathy", "Geoffrey Hinton", "Yann LeCun", "Fei-Fei Li", "Andrew Ng", "Mustafa Suleyman", "Bill Gates"],
@@ -67,10 +68,10 @@
  "min_seconds": 600,
  "max_seconds": 21600,
  "languages": ["en"],
- "searches_per_run": 2,
- "searches_when_short": 6,
+ "searches_per_run": 40,
+ "searches_when_short": 60,
  "popularity": {"weight": 0.2, "likes": 0.35, "views": 0.4, "comments": 0.15, "live": 0.1},
  "scale": {"average": 57, "best": 66, "shown_average": 78, "shown_best": 99, "usual": {"A": 66, "K": 63, "I": 69, "N": 60, "U": 48, "E": 59, "T": 59, "O": 55}},
- "core": {"seconds": 30, "batch": 5, "fresh": 10, "looks": 3, "waves": 4, "chance": 0.2, "noise": 50},
+ "core": {"seconds": 30, "batch": 5, "fresh": 16, "looks": 3, "waves": 6, "chance": 0.2, "noise": 50},
  "limits": {"youtube_units_per_day": 9000, "youtube_searches_per_day": 72, "ai_calls_per_day": 120, "video_minutes_per_day": 60}
 }

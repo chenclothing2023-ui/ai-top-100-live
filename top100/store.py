@@ -103,17 +103,16 @@ class Store:
         if old is None or len(old.get("looks", [])) != len(v["looks"]):
             self.do("insert into score_log values(?,?,?,?,?,?)", v["id"], now.isoformat(), v["q"], v.get("score"), v["confidence"], why)
 
-    # ---- Bảng theo giờ
+    # ---- Các bảng đã lưu, mỗi lượt cập nhật một bảng
     def last_snap(self): r = self.one("select max(at) a from snaps"); return r["a"]
-    def snap_at(self, target, slack=None):
-        """Bảng gần nhất có từ trước mốc target. slack: cũ hơn mốc quá chừng này thì coi như không có."""
-        r = self.one("select max(at) a from snaps where at <= ?", target.isoformat())["a"]
-        if r is None or (slack and when(r) < target - slack): return None
-        return self.rows_of(r)
+    def snap_at(self, target, slack):
+        """Bảng có giờ gần mốc target nhất, sớm hay muộn hơn đều được vì giờ chạy mỗi ngày xê dịch. Lệch quá slack thì coi như không có."""
+        l = [r["at"] for r in self.q("select at from snaps where at between ? and ?", (target - slack).isoformat(), (target + slack).isoformat())]
+        return self.rows_of(min(l, key=lambda a: abs(when(a) - target))) if l else None
     def rows_of(self, at): return {r["video"]: (r["rank"], r["score"]) for r in self.q("select * from snap_rows where at = ?", at)}
 
     def snapshot(self, now, rows):
-        """Lưu bảng của giờ này trong một lần ghi, cộng giờ có mặt và thứ hạng cao nhất."""
+        """Lưu bảng của lượt này trong một lần ghi, cộng giờ có mặt và thứ hạng cao nhất."""
         t = now.isoformat(); last = self.last_snap(); before = self.rows_of(last) if last else {}
         self.db.execute("begin immediate")
         try:
@@ -129,7 +128,7 @@ class Store:
         except BaseException: self.db.execute("rollback"); raise
 
     def history(self, i, now):
-        """Điểm vẽ biểu đồ: theo giờ trong 48 giờ gần nhất, sau đó mỗi ngày một điểm."""
+        """Điểm vẽ biểu đồ: mọi lượt trong 48 giờ gần nhất, trước đó mỗi ngày một điểm."""
         hour, day = [], {}
         for r in self.q("select * from snap_rows where video = ? order by at", i):
             if now - when(r["at"]) <= timedelta(hours=48): hour.append([r["at"], r["rank"], r["score"]])

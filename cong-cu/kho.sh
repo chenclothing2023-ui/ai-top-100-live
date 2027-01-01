@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Cất và lấy kho dữ liệu trên GitHub.
 #   lay: lấy kho.db mới nhất còn nguyên vẹn từ mục phát hành "kho", và các tệp JSON đang đăng ở nhánh du-lieu.
-#   luu: cất kho.db vào một trong bốn ô xoay vòng (hỏng một bản vẫn còn ba bản trước), rồi đăng JSON và trang web lên nhánh du-lieu.
+#   luu: cất kho.db vào ô cũ nhất trong bốn ô (hỏng một bản vẫn còn ba bản trước), rồi đăng JSON và trang web lên nhánh du-lieu.
 # Bảng chỉ được đăng khi có bang.json hợp lệ, nên một lượt hỏng không bao giờ xoá mất bảng cũ.
 set -euo pipefail
 cd "$(dirname "$0")/.."; D=du-lieu
@@ -31,10 +31,15 @@ lay() {
 }
 
 luu() {
-  nguyen $D/kho.db; f="kho-$(( $(date +%s) / 3600 % 4 )).db.gz"
+  nguyen $D/kho.db
+  if ! ds=$(gh release view kho --json assets --jq '.assets | sort_by(.updatedAt) | reverse | .[].name' 2>/dev/null); then # mất mạng thì lệnh tạo dưới đây cũng báo lỗi, và lượt này dừng
+    ds=""; gh release create kho --title "Kho dữ liệu" --notes "Kho điểm và lịch sử của AI TOP 10. Máy tự cập nhật, đừng xoá." --target "${GITHUB_SHA:-main}"
+  fi
+  # Ô còn trống thì dùng trước, hết ô trống thì thay ô cũ nhất. Không chọn ô theo giờ: mỗi ngày chạy cùng một giờ thì ngày nào cũng ghi đè đúng một ô.
+  f=""; for n in 0 1 2 3; do grep -qx "kho-$n.db.gz" <<<"$ds" || { f="kho-$n.db.gz"; break; }; done
+  [ -n "$f" ] || f=$(grep -x 'kho-[0-3]\.db\.gz' <<<"$ds" | tail -1)
   python3 -I -c "import sqlite3; c = sqlite3.connect('$D/kho.db'); c.execute('pragma wal_checkpoint(truncate)'); c.execute('vacuum')"
   gzip -c $D/kho.db > "$f"
-  gh release view kho >/dev/null 2>&1 || gh release create kho --title "Kho dữ liệu" --notes "Kho điểm và lịch sử của AI TOP 10. Máy tự cập nhật, đừng xoá." --target "${GITHUB_SHA:-main}"
   gh release upload kho "$f" --clobber; rm -f "$f"
   python3 -I -c "import json; json.load(open('$D/bang.json', encoding='utf8'))['videos']" 2>/dev/null || { echo "Chưa có bảng hợp lệ để đăng"; return 0; }
   t=$(mktemp -d); cp -r $D/. "$t"; rm -f "$t"/kho.db* "$t"/*.tmp; cp web/index.html "$t"/; touch "$t"/.nojekyll

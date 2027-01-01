@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from .scoring import when
 
+# "1h" là so với lượt cập nhật ngay trước. Tên giữ từ hồi bảng chạy mỗi giờ, để app bản cũ vẫn đọc được
 WINDOWS = {"1h": timedelta(hours=1), "24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 
 

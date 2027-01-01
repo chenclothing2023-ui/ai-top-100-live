@@ -1,9 +1,11 @@
-# Cập nhật bảng AI TOP 10 mỗi giờ, chạy trên máy chủ của GitHub nên không cần mở app hay bật máy tính.
+# Cập nhật bảng AI TOP 10 mỗi ngày một lần, chạy trên máy chủ của GitHub nên không cần mở app hay bật máy tính.
 name: Cập nhật AI TOP 10
 on:
   schedule:
-    # GitHub hay chạy trễ hoặc bỏ lượt lúc đông. Đặt ba mốc mỗi giờ; mốc nào chưa đủ một giờ kể từ lần cập nhật trước thì tự bỏ qua sau vài giây.
-    - cron: "7,27,47 * * * *"
+    # Giờ quốc tế, cộng 7 là giờ Việt Nam: 15:07 tới 18:47. Hạn mức AI miễn phí tính lại lúc 15 giờ (mùa hè 14 giờ), nên chạy ngay sau đó là còn nguyên phần của ngày.
+    # Mỗi ngày chỉ một lượt cập nhật. GitHub hay chạy trễ hoặc bỏ mốc lúc đông nên đặt nhiều mốc dự phòng: mốc đầu tiên chạy được sẽ làm, các mốc sau thấy hôm nay đã xong thì tự dừng sau vài giây.
+    # Đổi giờ thì đổi cả daily_at trong cau_hinh.json cho khớp mốc đầu tiên.
+    - cron: "7,27,47 8-11 * * *"
   workflow_dispatch: {}
 permissions:
   contents: write

@@ -104,7 +104,7 @@ footer{color:var(--chu2);font-size:14px;margin-top:32px;max-width:80ch}
 <script>
 "use strict";
 const $=i=>document.getElementById(i), NOI=new URL("./",location.href);
-const MOC=[["1h","1 giờ"],["24h","24 giờ"],["7d","7 ngày"],["30d","30 ngày"]];
+const MOC=[["1h","Lượt trước"],["24h","24 giờ"],["7d","7 ngày"],["30d","30 ngày"]];
 let D=null,TT=null,mo=null;
 function e(t,p,...c){const x=document.createElement(t);for(const k in p||{}){if(k==="class")x.className=p[k];else if(k.startsWith("on"))x[k]=p[k];else if(p[k]!=null&&p[k]!==false)x.setAttribute(k,p[k]===true?"":p[k])}for(const y of c.flat())if(y!=null&&y!==false)x.append(y);return x}
 const so=(n,k=1)=>Number(n).toLocaleString("vi-VN",{minimumFractionDigits:k,maximumFractionDigits:k}).replace(/^-(?=[0,]+$)/,"");
@@ -135,12 +135,13 @@ const ct=()=>{const f=D.formula;return"Điểm = "+[["chất lượng nội dung
 function dauTrang(){
  $("cong-thuc").textContent=ct()+(D.formula.h?" Sức hút tính từ tỷ lệ lượt thích trên lượt xem, lượt xem, bình luận và số người xem trực tiếp. Các con số này lấy từ YouTube, còn điểm là của riêng AI TOP 10, không phải của YouTube.":"")+(D.scale?" Chất lượng chấm theo thang so sánh: buổi phỏng vấn trung bình "+so(D.scale.average,0)+" điểm, nhóm hay nhất "+so(D.scale.best,0)+" điểm.":"");
  const k=D.token;$("token").textContent=k?"Phần Gemini dành cho bảng này là "+Math.round(k.share*100)+" %, phần còn lại để dịch phim. Hôm nay bảng đã dùng "+so(k.used,0)+" trong "+so(k.cap,0)+" token Gemini"+(k.other&&k.other.tokens?", và "+so(k.other.tokens,0)+" token của AI miễn phí khác (không tính vào phần này).":"."):"";
- const n=Date.now(),cu=(n-new Date(D.updated))/3600e3;
- $("gio").textContent="Cập nhật "+luc(D.updated)+" giờ Việt Nam, lần tới "+(new Date(D.next)>n?"khoảng "+gio(D.next,{hour:"2-digit",minute:"2-digit"}):"sắp chạy");
+ const n=Date.now(),tre=(n-new Date(D.next))/3600e3,hong=TT&&!TT.ok&&new Date(TT.tried)>new Date(D.updated),vi=TT&&!TT.ok&&TT.why?" Lý do: "+TT.why:"";
+ $("gio").textContent="Cập nhật "+luc(D.updated)+" giờ Việt Nam. Mỗi ngày một lần, lượt tới "+(tre<0?"sau "+luc(D.next):"sắp chạy");
  const b=$("bao");b.hidden=true;
- if(cu>=2){b.hidden=false;b.textContent="Bảng này đã "+Math.floor(cu)+" giờ chưa cập nhật được. Đang hiện bảng hợp lệ gần nhất."+(TT&&!TT.ok&&TT.why?" Lý do: "+TT.why:"")}
- else if(D.videos.length<(D.size||10)){b.hidden=false;b.textContent=(D.videos.length?"Mới có "+D.videos.length+" buổi đủ chắc để xếp hạng, không độn cho đủ "+(D.size||10)+". ":"Chưa có buổi nào đủ chắc để xếp hạng. ")+(D.rest&&new Date(D.rest)>n?"Hôm nay đã hết phần AI của bảng này, máy chấm tiếp từ "+gio(D.rest,{hour:"2-digit",minute:"2-digit"})+".":"Máy tìm và chấm tiếp mỗi giờ.")}}
-function ve(){dauTrang();$("ds").replaceChildren(D.videos.length?e("ul",{class:"ds"},D.videos.map(the)):e("div",{class:"trong"},e("b",null,"Chưa có buổi phỏng vấn nào đủ chắc"),D.rest&&new Date(D.rest)>Date.now()?"Máy chấm tiếp từ "+luc(D.rest)+".":"Máy chủ đang tìm và chấm, quay lại sau ít phút."))}
+ if(tre>=5){b.hidden=false;b.textContent="Bảng này trễ hơn lịch "+Math.floor(tre)+" giờ. Đang hiện bảng hợp lệ gần nhất."+vi}
+ else if(hong){b.hidden=false;b.textContent="Lượt lúc "+luc(TT.tried)+" không xong nên vẫn giữ bảng trước."+vi}
+ else if(D.videos.length<(D.size||10)){b.hidden=false;b.textContent=(D.videos.length?"Mới có "+D.videos.length+" buổi đủ chắc để xếp hạng, không độn cho đủ "+(D.size||10)+". ":"Chưa có buổi nào đủ chắc để xếp hạng. ")+"Máy tìm và chấm tiếp ở lượt tới."}}
+function ve(){dauTrang();$("ds").replaceChildren(D.videos.length?e("ul",{class:"ds"},D.videos.map(the)):e("div",{class:"trong"},e("b",null,"Chưa có buổi phỏng vấn nào đủ chắc"),"Máy tìm và chấm tiếp ở lượt tới, sau "+luc(D.next)+"."))}
 function bieuDo(h){
  if(h.length<2)return e("p",{class:"phu"},"Mới có một lần cập nhật, chưa đủ để vẽ biểu đồ.");
  const W=480,C=190,L=34,P=14,T=14,B=26,t=h.map(x=>+new Date(x[0])),r=h.map(x=>x[1]),max=Math.max(5,...r),min=1,N="http://www.w3.org/2000/svg";
@@ -186,11 +187,11 @@ onpopstate=()=>{moTheoDiaChi()||tat()};
 async function lay(p){const r=await fetch(new URL(p,NOI),{cache:"no-cache"});if(!r.ok){const x=new Error("HTTP "+r.status);x.ma=r.status;throw x}return r.json()}
 async function tai(tay){
  const b=$("lai");b.disabled=true;b.textContent="Đang tải…";
- try{const cu=D&&D.updated,m=await lay("bang.json");if(!Array.isArray(m.videos)||!m.formula)throw new Error("bảng hỏng");TT=await lay("trang-thai.json").catch(()=>null);D=m;ve();if(tay&&cu===D.updated){$("bao").hidden=false;$("bao").textContent="Đây đã là bảng mới nhất. Máy chủ tự chạy lượt mới mỗi giờ."}}
+ try{const cu=D&&D.updated,m=await lay("bang.json");if(!Array.isArray(m.videos)||!m.formula)throw new Error("bảng hỏng");TT=await lay("trang-thai.json").catch(()=>null);D=m;ve();if(tay&&cu===D.updated){$("bao").hidden=false;$("bao").textContent="Đây đã là bảng mới nhất. Máy chủ tự cập nhật mỗi ngày một lần, sau "+gio(D.next,{hour:"2-digit",minute:"2-digit"})+"."}}
  catch(x){$("bao").hidden=false;$("bao").textContent=D?"Không tải được bảng mới, đang hiện bảng lúc "+luc(D.updated)+".":x.ma===404?"Máy chủ chưa đăng bảng đầu tiên.":"Không tải được bảng xếp hạng. Kiểm tra mạng rồi bấm Cập nhật ngay.";if(!D)$("gio").textContent="Chưa có bảng để hiện"}
  b.disabled=false;b.textContent="Cập nhật ngay"}
 $("lai").onclick=()=>tai(true);
-setInterval(()=>{if(!document.hidden&&D){if(Date.now()-new Date(D.updated)>62*6e4)tai(false);else dauTrang()}},5*6e4);
+setInterval(()=>{if(!document.hidden&&D){if(Date.now()>new Date(D.next))tai(false);else dauTrang()}},5*6e4);
 tai(false).then(()=>{if(!D||moTheoDiaChi())return;if(D.videos.length&&matchMedia("(min-width:1024px)").matches)xem(D.videos[0].id,false)});
 </script>
 </body>

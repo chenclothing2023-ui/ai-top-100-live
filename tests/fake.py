@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from top100.net import Lost, Net
 
 NOW = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
-CFG = {"viewer": "an engineer who draws in CAD", "companies": {"OpenAI": "openai|chatgpt", "Anthropic": "anthropic|claude", "xAI": "xai|grok", "Google": "google|gemini|deepmind"}, "stars": ["Sam Altman", "Dario Amodei", "Elon Musk"],
+CFG = {"daily_at": "15:07", "viewer": "an engineer who draws in CAD", "companies": {"OpenAI": "openai|chatgpt", "Anthropic": "anthropic|claude", "xAI": "xai|grok", "Google": "google|gemini|deepmind"}, "stars": ["Sam Altman", "Dario Amodei", "Elon Musk"],
        "people": {"OpenAI": ["Sam Altman", "Mark Chen"], "Anthropic": ["Dario Amodei", "Boris Cherny"], "xAI": ["Elon Musk"], "Google": ["Demis Hassabis"], "khác": [f"Person {n}" for n in range(1, 400)]},
        "channels": {"Kênh A": "UC" + "a" * 22, "Kênh B": "UC" + "b" * 22}, "queries": ["OpenAI interview", "Anthropic interview"], "searches_per_run": 1, "searches_when_short": 2, "max_age_days": 365, "min_seconds": 600, "max_seconds": 14400, "languages": ["en"],
        "board": {"size": 10, "same_person": 2, "each_company": 1, "least": 50}, "token": {"all_per_day": 5_000_000, "top10_share": .2}, "limits": {"youtube_units_per_day": 8000, "youtube_searches_per_day": 48, "ai_calls_per_day": 5000, "video_minutes_per_day": 6000}}

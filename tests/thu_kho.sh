@@ -23,7 +23,11 @@ ghi 1; bash cong-cu/kho.sh luu > log; grep -q "Chưa có bảng" log || dung "ch
 echo '{"videos":[1]}' > du-lieu/bang.json; mkdir -p du-lieu/video; echo '{}' > du-lieu/video/x.json; ghi 2; DEM=5 bash cong-cu/kho.sh luu > log; grep -q "Đã đăng" log || dung "đăng bảng"
 git fetch -q origin du-lieu; ds=$(git ls-tree -r --name-only FETCH_HEAD | sort | tr '\n' ' '); [ "$ds" = ".nojekyll bang.json index.html video/x.json " ] || dung "nhánh du-lieu có: $ds"
 rm -rf du-lieu; bash cong-cu/kho.sh lay > log; [ "$(so)" = 2 ] || dung "lấy lại kho"; [ -e du-lieu/video/x.json ] || dung "lấy lại JSON"
-cp "$KHO"/kho-?.db.gz "$T/tot.gz"; echo hong > "$KHO/kho-9.db.gz"; touch -d "+60 seconds" "$KHO/kho-9.db.gz"; rm -rf du-lieu; bash cong-cu/kho.sh lay > log; grep -q "kho-9.db.gz bị hỏng" log && [ "$(so)" = 2 ] || dung "bản mới nhất hỏng thì dùng bản trước"
+echo hong > "$KHO/kho-9.db.gz"; touch -d "+60 seconds" "$KHO/kho-9.db.gz"; rm -rf du-lieu; bash cong-cu/kho.sh lay > log; grep -q "kho-9.db.gz bị hỏng" log && [ "$(so)" = 2 ] || dung "bản mới nhất hỏng thì dùng bản trước"
 for f in "$KHO"/kho-?.db.gz; do echo hong > "$f"; done; rm -rf du-lieu; ! bash cong-cu/kho.sh lay > log || dung "hỏng hết thì phải dừng"
 rm -rf du-lieu; ! HONG=1 bash cong-cu/kho.sh lay > log 2>&1 || dung "mất mạng thì phải dừng, không được bắt đầu lại từ đầu"
-echo "Kho dữ liệu: 8 phép thử đạt"
+# Mỗi ngày chạy cùng một giờ: bốn lượt liền phải nằm ở bốn ô khác nhau, lượt thứ năm thay ô cũ nhất
+rm -f "$KHO"/kho-?.db.gz; mkdir -p du-lieu; rm -f du-lieu/kho.db; echo '{"videos":[1]}' > du-lieu/bang.json
+trong() { gunzip -c "$1" > "$T/x.db"; python3 -I -c "import sqlite3; print(sqlite3.connect('$T/x.db').execute('select max(n) from t').fetchone()[0])"; }
+for n in 1 2 3 4 5 6; do ghi $n; DEM=$((n * 10)) bash cong-cu/kho.sh luu > log; done; co=$(for f in "$KHO"/kho-?.db.gz; do trong "$f"; done | sort | tr '\n' ' '); [ "$co" = "3 4 5 6 " ] || dung "bốn ô phải giữ bốn lượt gần nhất, lại là: $co"
+echo "Kho dữ liệu: 9 phép thử đạt"

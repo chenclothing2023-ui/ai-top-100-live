@@ -1,6 +1,6 @@
 """
-Một lượt cập nhật: tìm buổi phỏng vấn mới, chấm những buổi có cơ hội vào TOP 10, xếp hạng lại, lưu bảng của giờ này rồi đăng. Không có gì mới thì không hỏi AI câu nào.
-Chạy: python -m top100.run --data du-lieu [--if-due]. Khoá lấy từ biến môi trường GEMINI_API_KEY và YOUTUBE_API_KEY.
+Lượt cập nhật của một ngày: tìm buổi phỏng vấn mới, chấm những buổi có cơ hội vào TOP 10, xếp hạng lại, lưu bảng của ngày này rồi đăng. Không có gì mới thì không hỏi AI câu nào.
+Chạy: python -m top100.run --data du-lieu [--if-due]. Có --if-due thì bỏ qua khi hôm nay đã có một lượt chạy xong (giờ bắt đầu một ngày: daily_at trong cau_hinh.json). Khoá lấy từ biến môi trường GEMINI_API_KEY và YOUTUBE_API_KEY.
 """
 import argparse
 import hashlib
@@ -21,18 +21,17 @@ from . import scoring as S
 from .free import Free
 from .gemini import Gemini
 from .guests import AWAY, ECHO, Guests
-from .hours import pacific
+from .hours import mark, pacific
 from .judge import check_job, fold, look_job, place, read_job, settle, sift_job, text_job, unseen
 from .net import Lost, Net, Refused, hide
 from .publish import publish, trouble
 from .store import Store
 from .youtube import NoQuota, YouTube, find
 
-EVERY = 60 # phút
 LIMIT = 25 * 60 # giây: quá mức này thì không bắt đầu chấm thêm video, để lượt nào cũng kịp xếp hạng và đăng bảng
-LOT, LOTS, WAIT = 30, 2, 6 # sàng tiêu đề mỗi câu tối đa 30 video, mỗi lượt hai câu để còn token mà xem; bảng đã đủ thì gom lại, 6 giờ mới hỏi một lần
+LOT, LOTS, WAIT = 30, 4, 6 # khi Gemini phải sàng tiêu đề thay: mỗi câu tối đa 30 video, mỗi lượt bốn câu để còn token mà xem; bấm chạy tay nhiều lần thì 6 giờ mới hỏi một lần
 READ, RATE, TITLES = 30, 20, .4 # AI khác đọc mỗi câu 30 tiêu đề, chấm từ chữ mỗi câu 20 video; đọc tiêu đề lấy nhiều nhất bốn phần mười số câu của lượt
-PATIENCE = 12 # giờ: AI khác mới nghỉ chưa lâu thì để tiêu đề chờ nó, không đem token Gemini ra đọc thay
+PATIENCE = 12 # giờ: AI khác mới đọc hôm nay thì phần còn lại chờ nó tới hôm sau. Cả lượt của ngày mà không AI nào đọc thì Gemini đọc thay ngay, vì mỗi ngày chỉ có một lượt
 DRIFT = 3.0 # học trò đổi ý chưa tới chừng này điểm thì giữ điều nó đoán lúc trước, để thứ hạng không nhấp nhổm theo từng lần học lại
 BOARD = 4 # đời của bảng. Đời 1 là TOP 100, đời 2 phải đợi Gemini chấm xong mới xếp, đời 3 chưa có thang so sánh. Luật khác thì thứ hạng không đem so với nhau được
 
@@ -78,8 +77,8 @@ class Run:
     def discover(self):
         last = self.store.last_snap(); ids = lambda sql, *a: [r["id"] for r in self.store.q(sql, *a)]; board = list(self.store.rows_of(last)) if last else []
         got = find(self.yt, self.cfg, self.now, self.log, len(board) < self.board["size"]); new = [i for i, v in ((i, self.store.video(i)) for i in got) if v is None or not v["title"] and v["state"] != "gone"]
-        # Mỗi giờ lấy lại số liệu của buổi đang phát, video trong bảng và video còn xét; 50 video chỉ tốn một đơn vị hạn mức
-        old = list(dict.fromkeys(board + ids("select id from videos where state = 'live' limit 100") + ids("select id from videos where state in ('new', 'triaged', 'seen') order by checked limit 300")))
+        # Lấy lại số liệu của mọi buổi đang phát, video trong bảng và video còn xét; 50 video chỉ tốn một đơn vị hạn mức
+        old = list(dict.fromkeys(board + ids("select id from videos where state = 'live' limit 200") + ids("select id from videos where state in ('new', 'triaged', 'seen') order by checked limit 2000")))
         t = self.ai.clock(); info = self.yt.details(new + old, self.now); n = 0; self.worked = True
         for i in new:
             if i in info: self.store.upsert(info[i], self.now); n += self.sort(info[i])
@@ -107,7 +106,7 @@ class Run:
         nums = self.store.stats(); hot = lambda v: S.freshness("fast", S.when(v["published"]), self.now) + (self.pull(nums.get(v["id"]), v["published"]) or 0) # số liệu YouTube, không tốn token
         rows = sorted(map(dict, self.store.q("select * from videos where state = 'new'")), key=lambda v: (-self.who.near(v), -hot(v), v["id"])); last = self.store.note("lần sàng"); wait = self.store.note("còn chờ") or 0
         if not rows or self.read(rows): return
-        if self.patient(): self.log(f"AI khác đang hết lượt, {len(rows)} tiêu đề chờ giờ sau, không dùng token Gemini đọc thay"); return
+        if self.patient(): self.log(f"AI khác đang hết lượt, {len(rows)} tiêu đề chờ hôm sau, không dùng token Gemini đọc thay"); return
         if wait >= 2 * self.core["fresh"]: self.log(f"Còn {wait} buổi đáng xem đang chờ, chưa cần hỏi thêm {len(rows)} tiêu đề"); return
         if len(rows) < LOT // 2 and len(self.pick) >= self.board["size"] and last and self.now - S.when(last) < timedelta(hours=WAIT): self.log(f"{len(rows)} tiêu đề mới, gom thêm rồi mới hỏi AI một lần cho đỡ tốn"); return
         lots = [rows[k:k + LOT] for k in range(0, len(rows), LOT)][:LOTS]; bad = ""; n = [0, 0]
@@ -175,7 +174,7 @@ class Run:
             for i in sure:
                 if i not in out: self.store.intro(i, m, r[i][1], r[i][2], self.now.isoformat())
             done = set(sure) | set(out); n[0] += len(done); n[1] += len(out)
-            if not done: break # chưa đủ hai lời xác nhận thì chờ giờ sau
+            if not done: break # chưa đủ hai lời xác nhận thì chờ hôm sau
             self.worked = True; self.learn()
         if n[0]: self.log(f"AI khác đọc kỹ {n[0]} buổi sắp vào bảng, loại {n[1]} buổi không thấy khách có mặt. Không tốn token Gemini")
 
@@ -301,7 +300,7 @@ class Run:
             if r["looks"] or r in rows: self.store.save_result(r, self.now, f"lượt chấm thứ {len(r['looks'])}" if r["looks"] else "chưa xem, đoán từ chữ")
         ranks = {r["id"]: r["rank"] for r in rows}; seen = {b["video"]: b["first_in"] for b in self.store.q("select * from board")}; last = self.store.last_snap(); snaps = {}
         def snap(target, name):
-            if name not in snaps: snaps[name] = (self.store.rows_of(last) if last else None) if name == "1h" else self.store.snap_at(target + timedelta(minutes=20), R.WINDOWS[name] / 4)
+            if name not in snaps: snaps[name] = (self.store.rows_of(last) if last else None) if name == "1h" else self.store.snap_at(target, R.WINDOWS[name] / 4)
             return snaps[name]
         mv = R.moves(ranks, self.now, snap, seen)
         for r in rows:
@@ -334,11 +333,11 @@ def upgrade(store):
 
 
 def update(data, cfg, net, keys, now, log, due=False, make=None):
-    """Trọn một lượt. Trả về 'ok', 'skipped' (chưa tới giờ hoặc đang có lượt khác chạy) hoặc 'failed'."""
+    """Trọn một lượt. Trả về 'ok', 'skipped' (hôm nay đã cập nhật hoặc đang có lượt khác chạy) hoặc 'failed'."""
     os.makedirs(data, exist_ok=True); store = Store(os.path.join(data, "kho.db")); me = uuid.uuid4().hex
     try:
         last = store.one("select max(end) e from runs where ok = 1")["e"]
-        if due and last and now - S.when(last) < timedelta(minutes=EVERY - 12): log("Chưa tới giờ cập nhật"); return "skipped"
+        if due and last and S.when(last) >= mark(now, cfg["daily_at"]): log("Hôm nay đã cập nhật rồi, mỗi ngày chỉ một lần"); return "skipped"
         if not store.take(me, now): log("Đang có một lượt cập nhật khác chạy"); return "skipped"
         lines = []; say = lambda s: (lines.append(hide(s)), log(hide(s))); store.do("insert or replace into runs values(?, null, 0, '')", now.isoformat()); day = pacific(now); lim, tok = cfg["limits"], cfg["token"]; upgrade(store)
         yt = YouTube(net, store, keys["youtube"], day, lim["youtube_units_per_day"], lim["youtube_searches_per_day"]); ai = Gemini(net, store, keys["gemini"], day, lim["ai_calls_per_day"], lim["video_minutes_per_day"] * 60, say, tokens=int(tok["all_per_day"] * tok["top10_share"]), share=tok["top10_share"])

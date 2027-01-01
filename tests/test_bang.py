@@ -4,16 +4,19 @@ import os
 import random
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from tests.fake import CFG, NOW, OTHER, World, vid
 from top100 import scoring as S
+from top100.hours import VN, coming, mark, pacific
 from top100.net import Lost, Refused
 from top100.run import sane, update
 from top100.store import Store
+from top100.youtube import asks
 
 KEYS = {"gemini": "AIzaKHOA_BI_MAT_1", "youtube": "AIzaKHOA_BI_MAT_2"}
 FAST = {**CFG, "popularity": {"weight": .1, "views": .5, "comments": .25, "live": .25}}
+NEXT = coming(NOW, CFG["daily_at"])
 flat = lambda x: {k: x for k in S.WEIGHTS}
 no = lambda n: f"vid{n:08d}"
 
@@ -82,9 +85,9 @@ class Titles(Base):
     """Tiêu đề hỏi AI theo thứ tự nào, lúc nào."""
     def test_titles_wait_while_talks_wait(self):
         """Nhiều tiêu đề dồn lại: hỏi tiêu đề đông người xem trước, và còn đủ buổi chờ xem thì chưa hỏi thêm, để dành token cho việc xem."""
-        cfg = {**CFG, "core": {"fresh": 12}, "popularity": {"weight": .1, "views": .5, "comments": .25, "live": .25}}; w = World([vid(n, age=3, views=10 ** (2 + n % 5)) for n in range(1, 131)]); self.go(w, 0, cfg); self.assertEqual(len(w.sifted), 60); self.assertTrue({no(n) for n in range(1, 131) if n % 5 == 4} <= set(w.sifted))
-        self.go(w, 1, cfg); self.assertEqual(len(w.sifted), 60); self.assertTrue(any("đang chờ, chưa cần hỏi thêm" in x for x in self.lines))
-        self.go(w, 2, {**cfg, "core": {"fresh": 24, "waves": 1}}); self.assertGreater(len(w.sifted), 60, "buổi chờ xem đã vơi thì hỏi tiếp")
+        cfg = {**CFG, "core": {"fresh": 12}, "popularity": {"weight": .1, "views": .5, "comments": .25, "live": .25}}; w = World([vid(n, age=3, views=10 ** (2 + n % 5)) for n in range(1, 251)]); self.go(w, 0, cfg); self.assertEqual(len(w.sifted), 120); self.assertTrue({no(n) for n in range(1, 251) if n % 5 == 4} <= set(w.sifted))
+        self.go(w, 1, cfg); self.assertEqual(len(w.sifted), 120); self.assertTrue(any("đang chờ, chưa cần hỏi thêm" in x for x in self.lines))
+        self.go(w, 2, {**cfg, "core": {"fresh": 60, "waves": 1}}); self.assertGreater(len(w.sifted), 120, "buổi chờ xem đã vơi thì hỏi tiếp")
 
 
 class Judging(Base):
@@ -145,7 +148,7 @@ class Others(Base):
     def test_titles_wait_for_the_free_ai(self):
         """AI khác hết lượt trong chốc lát thì tiêu đề chờ nó; nghỉ quá lâu mới nhờ Gemini. Báo hết lượt thì không hỏi dồn."""
         w = World([vid(1), vid(2)]); self.go(w, cfg=self.CFG); w.videos.update([vid(3)]); n = []; w.hook = lambda u, p, b, h: (n.append(u), Refused(429, '{"error":{"code":"PROMOTION_MODEL_LIMIT_REACHED"}}'))[1] if "kilo" in u and b else None
-        self.go(w, 1, self.CFG); self.assertEqual(self.titles(w), 0); self.assertNotIn(3, self.ids()); self.assertLessEqual(len(n), 2, "mỗi mô hình chỉ hỏi một câu là biết hết lượt"); self.assertTrue(any("chờ giờ sau" in x for x in self.lines))
+        self.go(w, 1, self.CFG); self.assertEqual(self.titles(w), 0); self.assertNotIn(3, self.ids()); self.assertLessEqual(len(n), 2, "mỗi mô hình chỉ hỏi một câu là biết hết lượt"); self.assertTrue(any("chờ hôm sau" in x for x in self.lines))
         w.hook = None; self.go(w, 2, self.CFG); self.assertIn(3, self.ids()); self.assertEqual(self.titles(w), 0); w.down.add("kilo"); w.videos.update([vid(n) for n in range(20, 40)]); self.go(w, 5, self.CFG); self.assertEqual(self.titles(w), 0); self.go(w, 15, self.CFG); self.assertEqual(self.titles(w), 1)
     def test_never_pays(self):
         w = World([vid(1)]); w.broken = ("nhanh/free", "du-phong/free"); self.go(w, cfg=self.CFG); self.assertEqual({m for m, _ in w.others}, {"nhanh/free", "du-phong/free"}, "mô hình có giá thì không bao giờ được hỏi")
@@ -202,9 +205,9 @@ class Others(Base):
         w = World([vid(1)]); self.go(w, cfg=self.CFG); w.videos[no(1)].update(title="Person 1 interview, highlights", kind="part"); self.go(w, 2, self.CFG); self.assertEqual(self.ids(), []); self.assertEqual(self.store().texts(), {})
 
 
-class Hourly(Base):
+class Daily(Base):
     def test_first_run(self):
-        w = World([vid(1, score=80), vid(2, score=60), vid(6, channel="Kênh lạ", score=90)]); self.assertEqual(self.go(w), "ok"); b = self.read(); self.assertEqual(self.ids(), [6, 1, 2]); self.assertTrue(all(v["moves"]["1h"] == {"state": "new"} for v in b["videos"])); self.assertEqual((b["updated"], b["next"]), (NOW.isoformat(), (NOW + timedelta(hours=1)).isoformat())); d = self.read("video/" + no(6) + ".json"); self.assertEqual(set(d["criteria"]), set("AKINUETO")); self.assertEqual(d["history"], [[NOW.isoformat(), 1, b["videos"][0]["score"]]])
+        w = World([vid(1, score=80), vid(2, score=60), vid(6, channel="Kênh lạ", score=90)]); self.assertEqual(self.go(w), "ok"); b = self.read(); self.assertEqual(self.ids(), [6, 1, 2]); self.assertTrue(all(v["moves"]["1h"] == {"state": "new"} for v in b["videos"])); self.assertEqual((b["updated"], b["next"]), (NOW.isoformat(), NEXT.isoformat())); d = self.read("video/" + no(6) + ".json"); self.assertEqual(set(d["criteria"]), set("AKINUETO")); self.assertEqual(d["history"], [[NOW.isoformat(), 1, b["videos"][0]["score"]]])
         self.assertEqual((b["boards"]["live"], b["wait"], b["guess"], b["out"], b["learn"]), ([v["id"] for v in b["videos"]], [], [], [], None)); everything = json.dumps(b) + "".join(self.lines) + json.dumps(self.read("trang-thai.json")); self.assertNotIn("BI_MAT", everything); self.assertTrue(all("BI_MAT" not in url + json.dumps(p) for url, p, _, _ in w.log)); self.assertTrue(all(("BI_MAT" in json.dumps(h)) == ("googleapis" in url) for url, _, _, h in w.log), "khoá chỉ gửi cho Google")
         ask = next(x for _, _, x, _ in w.log if x and "fileData" in json.dumps(x)); m = ask["contents"][0]["parts"][1]["videoMetadata"]; self.assertEqual(int(m["endOffset"][:-1]) - int(m["startOffset"][:-1]), 45)
     def test_in_out_and_back(self):
@@ -223,10 +226,44 @@ class Hourly(Base):
         finally: M.look_job = f
         self.assertEqual(sorted(self.ids()), [1, 2]); self.assertTrue(any("ZeroDivisionError" in x for x in self.lines))
     def test_hanging_model_is_replaced(self): w = World([vid(n) for n in range(1, 7)]); w.hook = lambda u, p, b, h: Lost("treo") if b and "3.5-flash-lite:" in u else None; self.assertEqual(self.go(w, cfg=FAST), "ok"); self.assertEqual(len(self.ids()), 6)
+    def at(self, w, day, clock, due=True):
+        """Chạy vào ngày thứ day, lúc clock giờ Việt Nam, như một mốc của lịch."""
+        h, m = map(int, clock.split(":")); return update(self.data, CFG, w, KEYS, datetime(2027, 1, 1, h, m, tzinfo=VN).astimezone(timezone.utc) + timedelta(days=day), self.lines.append, due=due)
+    def test_once_a_day(self):
+        """Ba ngày liền, mỗi ngày GitHub gọi cả 12 mốc, có mốc trễ: mỗi ngày đúng một lượt, và các mốc thừa không gọi ra ngoài câu nào."""
+        w = World([vid(1), vid(2)]); marks = [f"{h}:{m:02d}" for h in range(15, 19) for m in (7, 27, 47)]; done = []
+        for d in range(3):
+            for c in (["15:07"] if d else []) + marks[3 * d:] + ["23:50"]:
+                n = len(w.log); out = self.at(w, d, c); done += [(d, c)] * (out == "ok"); self.assertTrue(out == "ok" or len(w.log) == n)
+            n = len(w.log); self.assertEqual(self.at(w, d + 1, "02:10"), "skipped", "mốc trễ tới nửa đêm vẫn là của hôm trước"); self.assertEqual(self.at(w, d + 1, "14:59"), "skipped"); self.assertEqual(len(w.log), n)
+        self.assertEqual(done, [(0, "15:07"), (1, "15:07"), (2, "15:07")]); s = self.store(); self.assertEqual(s.one("select count(*) n from snaps")["n"], 3); s.close()
+    def test_failed_day_is_tried_again(self):
+        w = World([vid(1)]); self.assertEqual(self.at(w, 0, "15:10"), "ok"); w.down = {"youtube", "gemini"}; s = self.store(); s.do("insert into videos(id, title, descr, seconds, published, state) values(?, 'Person 3 interview', '', 1900, '2026-12-01T00:00:00Z', 'new')", no(3)); s.close()
+        self.assertEqual(self.at(w, 1, "15:10"), "failed"); w.down = set(); self.assertEqual(self.at(w, 1, "15:50"), "ok", "hỏng thì mốc kế tiếp làm lại"); self.assertEqual(self.at(w, 1, "16:10"), "skipped")
+    def test_by_hand(self):
+        """Bấm chạy tay lúc nào cũng được. Chạy tay buổi sáng không làm mất lượt của buổi chiều; chạy tay sau 15:07 thì coi như xong lượt hôm ấy."""
+        w = World([vid(1)]); self.at(w, 0, "15:10"); self.assertEqual(self.at(w, 1, "09:00", due=False), "ok"); self.assertEqual(self.read()["next"], "2027-01-02T08:07:00+00:00"); self.assertEqual(self.at(w, 1, "15:10"), "ok"); self.assertEqual(self.read()["next"], "2027-01-03T08:07:00+00:00")
+        self.assertEqual(self.at(w, 2, "15:08", due=False), "ok"); self.assertEqual(self.at(w, 2, "15:27"), "skipped")
+    def test_moves_when_github_is_late(self):
+        """Giờ chạy mỗi ngày xê dịch, vẫn so được với hôm qua và tuần trước; bỏ mất một ngày thì nói chưa có, không lấy bảng hôm kia thay vào."""
+        a, b = vid(1, score=60), vid(2, score=80); w = World([a, b]); state = lambda k: self.read()["videos"][0]["moves"][k]["state"]; self.at(w, 0, "18:30"); self.assertEqual(self.ids(), [2, 1]); self.at(w, 1, "15:08"); self.assertEqual(state("24h"), "same", "hôm qua muộn hơn 3 tiếng rưỡi")
+        self.at(w, 2, "18:55"); self.assertEqual(state("24h"), "same", "hôm nay muộn hơn gần 4 tiếng"); self.at(w, 4, "15:10"); self.assertEqual((state("24h"), state("1h")), ("none", "same")); self.at(w, 8, "16:40"); self.assertEqual(state("7d"), "same")
+    def test_schedule_matches_settings(self):
+        """Mốc đầu tiên trong lịch của GitHub phải đúng giờ ghi trong cấu hình, mọi mốc nằm trong cùng một ngày cập nhật, và luôn sau lúc hạn mức miễn phí tính lại, cả mùa đông lẫn mùa hè."""
+        import re; root = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); cfg = json.load(open(os.path.join(root, "cau_hinh.json"), encoding="utf8")); yml = open(os.path.join(root, ".github/workflows/cap-nhat.yml"), encoding="utf8").read()
+        (mins, a, b), = re.findall(r'cron: "([\d,]+) (\d+)-(\d+) \* \* \*"', yml); mins = [int(x) for x in mins.split(",")]; self.assertEqual(f"{int(a) + 7}:{mins[0]:02d}", cfg["daily_at"])
+        for month in (1, 7):
+            first = datetime(2027, month, 2, int(a), mins[0], tzinfo=timezone.utc); ends = [datetime(2027, month, 2, h, m, tzinfo=timezone.utc) for h in range(int(a), int(b) + 1) for m in mins]; self.assertGreaterEqual(len(ends), 6); self.assertEqual({mark(t, cfg["daily_at"]) for t in ends}, {first}); self.assertEqual(mark(first - timedelta(seconds=1), cfg["daily_at"]), first - timedelta(days=1)); self.assertEqual(coming(ends[-1], cfg["daily_at"]), first + timedelta(days=1)); self.assertNotEqual(pacific(first), pacific(first - timedelta(hours=3)), "lượt đầu đã sang ngày mới của Google"); self.assertEqual({pacific(t) for t in ends}, {pacific(first)})
+    def test_one_run_does_a_day_of_work(self):
+        """Mỗi ngày chỉ một lượt nên lượt ấy phải tìm nhiều câu, mà vẫn nằm trong mọi trần của ngày."""
+        cfg = json.load(open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cau_hinh.json"), encoding="utf8")); l = cfg["limits"]; first, rest = asks(cfg); self.assertGreaterEqual(cfg["searches_per_run"], len(first) * 3 / 2, "mỗi ngày tìm đủ mọi người nổi bật nhất"); self.assertLessEqual(cfg["searches_when_short"], l["youtube_searches_per_day"]); self.assertLess(cfg["searches_when_short"] * 100 + len(cfg["channels"]) + 200, l["youtube_units_per_day"]); self.assertLessEqual(2 * cfg["free_ai"]["calls_per_run"], cfg["free_ai"]["calls_per_day"]); self.assertGreaterEqual(cfg["core"]["fresh"], cfg["board"]["size"], "xem được cả bảng trong một lượt")
+    def test_free_ai_away_all_day(self):
+        """Cả lượt của ngày mà AI miễn phí khác không trả lời thì Gemini đọc thay ngay, không để bảng đứng yên thêm một ngày; có trả lời thì không đụng tới Gemini."""
+        cfg = {**CFG, "free_ai": OTHER}; w = World([vid(1)]); run = lambda d: update(self.data, cfg, w, KEYS, NOW + timedelta(days=d), self.lines.append); run(0); self.assertFalse(getattr(w, "sifted", [])); w.videos[no(2)] = vid(2)[1]; w.down = {"kilo"}; run(1); self.assertTrue(w.sifted); self.assertIn(2, self.ids())
     def test_due_and_lease(self):
-        w = World([vid(1)]); self.go(w); self.assertEqual(self.go(w, .5, due=True), "skipped"); self.assertEqual(self.go(w, .9, due=True), "ok"); s = self.store(); self.assertTrue(s.take("khác", NOW + timedelta(hours=2))); s.close(); self.assertEqual(self.go(w, 2), "skipped"); self.assertEqual(self.go(w, 3.1), "ok", "lượt trước chết giữa chừng thì sau 55 phút được chạy tiếp")
+        w = World([vid(1)]); self.go(w); s = self.store(); self.assertTrue(s.take("khác", NOW + timedelta(hours=2))); s.close(); self.assertEqual(self.go(w, 2), "skipped"); self.assertEqual(self.go(w, 3.1), "ok", "lượt trước chết giữa chừng thì sau 55 phút được chạy tiếp")
     def test_title_change_is_judged_again(self): w = World([vid(1, score=70)]); self.go(w); w.videos[no(1)].update(title="Person 1 interview, new title", score=85); self.go(w, 1); self.assertEqual(self.read()["videos"][0]["q"], 85); self.assertEqual([x[1] for x in self.read("video/" + no(1) + ".json")["scores"]], [70, 85])
-    def test_moves_over_days(self): w = World([vid(n, score=50 + n) for n in range(1, 13)]); self.go(w); self.assertIsNone(sane([self.read("video/" + v["id"] + ".json") for v in self.read()["videos"]], {}, 10)); self.go(w, 24); self.go(w, 24 * 7 + 1); v = self.read()["videos"][0]; self.assertEqual({k: m["state"] in ("up", "down", "same") for k, m in v["moves"].items()}, {"1h": True, "24h": False, "7d": True, "30d": False})
+    def test_moves_over_days(self): w = World([vid(n, score=50 + n) for n in range(1, 13)]); self.go(w); self.assertIsNone(sane([self.read("video/" + v["id"] + ".json") for v in self.read()["videos"]], {}, 10)); self.go(w, 24); self.go(w, 24 * 8 + 1); v = self.read()["videos"][0]; self.assertEqual({k: m["state"] in ("up", "down", "same") for k, m in v["moves"].items()}, {"1h": True, "24h": False, "7d": True, "30d": False})
     def test_old_details_are_forgotten(self):
         w = World([vid(1), vid(2, title="AI tutorial")]); self.go(w); s = self.store(); s.thin(NOW + timedelta(days=31)); self.assertEqual((s.video(no(2))["title"], s.video(no(1))["title"]), ("", w.videos[no(1)]["title"])); s.close()
     def test_time_limit(self):
