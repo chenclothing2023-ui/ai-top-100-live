@@ -129,6 +129,7 @@ CHECK_ASK = """For every video below you get title, channel, description and the
 """
 CHECK_NOTE = """note: everyday Vietnamese with full diacritics (tiếng Việt có đủ dấu), at most 30 words: what the guest talks about, with names and topics from the text; no praise. "" if there is 0.
 use: everyday Vietnamese, at most 24 words: what this viewer could take from it into their own work; "" if there is 0 or the text supports nothing honest. Viewer: {viewer}.
+Never write a double quote inside note or use.
 """
 def check_job(rows, guests, viewer=None):
     """
